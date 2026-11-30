@@ -1,14 +1,7 @@
 import { useState, useEffect } from "react";
 import { useAuth, RANK_STEPS } from "../context/AuthContext";
 import { db } from "../firebase";
-import {
-  collection,
-  onSnapshot,
-  doc,
-  getDocs,
-  getDoc,
-  setDoc
-} from "firebase/firestore";
+import { onSnapshot, doc } from "firebase/firestore";
 import MovieCard from "../components/MovieCard";
 import { useWatchlist } from "../hooks/useWatchlist";
 import { Link } from "react-router-dom";
@@ -23,31 +16,9 @@ export default function UserProfile() {
     if (user) {
       const userRef = doc(db, "users", user.uid);
       
-      const checkAndInitStats = async () => {
-        const snap = await getDoc(userRef);
-        const data = snap.exists() ? snap.data() : {};
-        
-        let updates = {};
-        let needUpdate = false;
-
-        if (data.watchedCount === undefined) {
-          const historySnap = await getDocs(collection(db, "users", user.uid, "watchHistory"));
-          updates.watchedCount = historySnap.size;
-          needUpdate = true;
-        }
-
-        if (data.totalWatchSeconds === undefined) {
-          const count = updates.watchedCount !== undefined ? updates.watchedCount : (data.watchedCount || 0);
-          updates.totalWatchSeconds = count * 5400; // Giả lập 1 phim = 1.5 giờ = 5400 giây
-          needUpdate = true;
-        }
-
-        if (needUpdate) {
-          await setDoc(userRef, updates, { merge: true });
-        }
-      };
-      checkAndInitStats().catch((err) => console.warn("Không khởi tạo được thống kê:", err));
-
+      // (Đã bỏ bước "điền bù" thống kê = số phim × 5400 giây: Firestore rules mới chỉ cho tăng tối đa
+      // 3600 giây / 1 phim mỗi lần ghi nên bước đó luôn bị từ chối. Thiếu số liệu thì hiện 0,
+      // xem phim sẽ tự cộng dần.)
       const unsubscribe = onSnapshot(userRef, (docSnap) => {
         if (docSnap.exists()) {
           setStats({

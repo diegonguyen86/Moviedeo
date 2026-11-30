@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../firebase";
 import { useAuth } from "../context/AuthContext";
-import { apiGetPhimDetail, apiGetTrailer, apiGetRelatedSeasons } from "../api/api";
+import { apiGetPhimDetail, apiGetTrailer, apiGetRelatedSeasons, SOURCES } from "../api/api";
 import { useWatchlist } from "../hooks/useWatchlist";
 import { useNotification } from "../context/NotificationContext";
 import TrailerModal from "../components/TrailerModal";
@@ -173,6 +173,20 @@ export default function MovieDetail() {
   }
 
   // LẤY DỮ LIỆU AN TOÀN BAO THẦU CẢ 2 CHUẨN KKPHIM & NGUONC
+  // Máy chủ (s1/s2/s3) và phiên bản (Vietsub / Lồng tiếng...) là 2 lựa chọn riêng
+  const srcOf = (sv) => sv?.source || "s1";
+  const currentSource = srcOf(movieServers[selectedServerIndex]);
+  const availableSources = SOURCES.filter((src) => movieServers.some((sv) => srcOf(sv) === src.id));
+  const versionsOfSource = movieServers
+    .map((sv, idx) => ({ sv, idx }))
+    .filter(({ sv }) => srcOf(sv) === currentSource);
+  const selectSource = (sourceId) => {
+    const curVersion = movieServers[selectedServerIndex]?.version;
+    const list = movieServers.map((sv, idx) => ({ sv, idx })).filter(({ sv }) => srcOf(sv) === sourceId);
+    const pick = list.find(({ sv }) => sv.version === curVersion) || list[0];
+    if (pick) setSelectedServerIndex(pick.idx);
+  };
+
   const rawEpisodes = movieServers[selectedServerIndex]?.server_data || movieServers[selectedServerIndex]?.items || [];
   const currentEpisodes = Array.isArray(rawEpisodes) ? rawEpisodes : [];
 
@@ -324,22 +338,45 @@ export default function MovieDetail() {
               Danh sách tập <span className="ml-1 text-sm font-normal text-fg-3">{currentEpisodes.length}</span>
             </h2>
 
-            {/* Máy chủ: chỉ hiện khi có từ 2 bản trở lên */}
-            {movieServers.length > 1 && (
-              <div className="scrollbar-clean flex max-w-full gap-1 overflow-x-auto rounded-xl bg-white/[0.04] p-1" role="tablist" aria-label="Phiên bản">
-                {movieServers.map((server, index) => (
-                  <button
-                    key={index}
-                    role="tab"
-                    aria-selected={selectedServerIndex === index}
-                    onClick={() => setSelectedServerIndex(index)}
-                    className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-3 text-sm transition-colors ${selectedServerIndex === index ? "bg-white/10 font-medium text-fg" : "text-fg-2 hover:text-fg"}`}
-                  >
-                    {server.server_name}
-                  </button>
-                ))}
-              </div>
-            )}
+            {/* Máy chủ rồi đến phiên bản của máy chủ đó (mỗi hàng chỉ hiện khi có từ 2 lựa chọn) */}
+            <div className="flex max-w-full flex-col items-start gap-2 sm:items-end">
+              {availableSources.length > 1 && (
+                <div className="flex max-w-full items-center gap-2">
+                  <span className="w-16 shrink-0 text-right text-xs text-fg-3">Máy chủ</span>
+                  <div className="scrollbar-clean flex max-w-full gap-1 overflow-x-auto rounded-xl bg-white/[0.04] p-1" role="tablist" aria-label="Máy chủ">
+                    {availableSources.map((src) => (
+                      <button
+                        key={src.id}
+                        role="tab"
+                        aria-selected={currentSource === src.id}
+                        onClick={() => selectSource(src.id)}
+                        className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-3 text-sm transition-colors ${currentSource === src.id ? "bg-white/10 font-medium text-fg" : "text-fg-2 hover:text-fg"}`}
+                      >
+                        {src.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {versionsOfSource.length > 1 && (
+                <div className="flex max-w-full items-center gap-2">
+                  <span className="w-16 shrink-0 text-right text-xs text-fg-3">Phiên bản</span>
+                  <div className="scrollbar-clean flex max-w-full gap-1 overflow-x-auto rounded-xl bg-white/[0.04] p-1" role="tablist" aria-label="Phiên bản">
+                    {versionsOfSource.map(({ sv, idx }) => (
+                      <button
+                        key={idx}
+                        role="tab"
+                        aria-selected={selectedServerIndex === idx}
+                        onClick={() => setSelectedServerIndex(idx)}
+                        className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-3 text-sm transition-colors ${selectedServerIndex === idx ? "bg-white/10 font-medium text-fg" : "text-fg-2 hover:text-fg"}`}
+                      >
+                        {sv.version || sv.server_name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Các phần / movie liên quan */}

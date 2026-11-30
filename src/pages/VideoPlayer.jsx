@@ -9,7 +9,7 @@ import AmbientGlow from "../components/AmbientGlow";
 import FrameFill from "../components/FrameFill";
 import CommentSection from "../components/CommentSection";
 import { PlayIcon, PauseIcon, Back10Icon, Fwd10Icon, VolumeIcon, EpisodesIcon, SpeedIcon, SubtitlesIcon, FullscreenIcon, ExitFullscreenIcon, NextIcon } from "../components/PlayerIcons";
-import { apiGetRelatedSeasons, apiGetPhimDetail, apiGetPhimTheoTheLoai } from "../api/api";
+import { apiGetRelatedSeasons, apiGetPhimDetail, apiGetPhimTheoTheLoai, apiGetBackupServers, SOURCES, sourceLabel } from "../api/api";
 import { findAdBreaks } from "../utils/adBreaks";
 
 const toFullImageUrl = (url) => {
@@ -40,6 +40,10 @@ function VideoPlayer() {
   const controlsTimeoutRef = useRef(null);
   const controlsShownAtRef = useRef(0);
   const progressBarRef = useRef(null);
+  // Nguồn chính hỏng -> tự chuyển sang server dự phòng (Nguồn C) (gán ở dưới, sau handleSwitchLanguage)
+  const failoverRef = useRef(null);
+  // Thông báo "KKPhim lỗi -> đã tự chuyển sang Nguồn C" (hiện ở thẻ Nguồn phim dưới khung phát)
+  const [failoverNote, setFailoverNote] = useState("");
 
   const [activeServerIdx, setActiveServerIdx] = useState(currentServerIndex || 0);
   const [currentVideo, setCurrentVideo] = useState(videoUrl);
@@ -133,7 +137,9 @@ function VideoPlayer() {
 
   useEffect(() => {
     let interval;
-    if (isPlaying) {
+    // Trình phát phụ (nhúng) không báo được đang phát hay dừng -> KHÔNG đếm giờ xem
+    // (trước đây vẫn đếm như đang xem: cộng sai tổng giờ xem và thêm phim vào "Xem tiếp" ở 0:00)
+    if (isPlaying && !useIframe) {
       lastPlayTimeRef.current = Date.now();
       interval = setInterval(() => {
         const now = Date.now();
@@ -142,7 +148,7 @@ function VideoPlayer() {
       }, 1000);
     }
     return () => clearInterval(interval);
-  }, [isPlaying]);
+  }, [isPlaying, useIframe]);
 
   const rawEpisodes = currentAllServers?.[activeServerIdx]?.server_data || currentAllServers?.[activeServerIdx]?.items || [];
   const currentEpisodes = Array.isArray(rawEpisodes) ? rawEpisodes : [];
@@ -194,6 +200,16 @@ function VideoPlayer() {
     apiGetPhimDetail(currentSlug)
       .then((res) => {
         if (!isMounted || !res || !res.movie) return;
+        // Ghép server dự phòng (Nguồn C) nếu danh sách hiện tại chưa có (vd: trang chi tiết mở trước khi tìm xong)
+        if (!res.source || res.source === "s1") {
+          apiGetBackupServers(res.movie, res.episodes || []).then((extra) => {
+            if (!isMounted || !extra.length) return;
+            setCurrentAllServers((prev) => {
+              const list = prev || [];
+              return list.some((sv) => sv.backup) ? list : [...list, ...extra];
+            });
+          });
+        }
         const categories = res.movie.category || [];
         if (categories.length > 0) {
           const mainCat = categories[0];
@@ -385,6 +401,12 @@ function VideoPlayer() {
     video.currentTime = 0;
     setCurrentTime(0);
 
+    // Hết cách cứu link hiện tại: ưu tiên server dự phòng cùng tập (CDN khác hẳn), không có thì trình phát nhúng của PhimAPI
+    const failover = () => {
+      if (failoverRef.current?.()) return;
+      if (currentEmbed) setUseIframe(true);
+    };
+
     let retryCount = 0;
     let networkRetry = 0;
     let mediaRetry = 0;
@@ -411,8 +433,8 @@ function VideoPlayer() {
         video.src = safeVideoUrl;
         video.load();
         video.currentTime = recoverTime;
-      } else if (currentEmbed) {
-        setUseIframe(true);
+      } else {
+        failover();
       }
     };
 
@@ -455,11 +477,20 @@ function VideoPlayer() {
               // Giờ thử tối đa 4 lần (cách nhau 1.5s), sau đó tự chuyển sang server dự phòng.
               if (networkRetry < 4) {
                 networkRetry++;
-                setTimeout(() => { try { if (hls && !disposed) hls.startLoad(); } catch {} }, 1500);
+                // Lỗi tải chính file playlist (manifest): startLoad() KHÔNG tải lại manifest -> trước đây
+                // kẹt "Đang tải" mãi, không bao giờ sang nguồn dự phòng. Phải nạp lại nguồn từ đầu.
+                const manifestFailed = !data.frag && /manifest/i.test(String(data.details || ""));
+                setTimeout(() => {
+                  try {
+                    if (!hls || disposed) return;
+                    if (manifestFailed) hls.loadSource(safeVideoUrl);
+                    else hls.startLoad();
+                  } catch {}
+                }, 1500);
               } else {
                 hls.destroy();
                 hls = null;
-                if (currentEmbed) setUseIframe(true);
+                failover();
               }
               break;
             case Hls.ErrorTypes.MEDIA_ERROR:
@@ -472,7 +503,7 @@ function VideoPlayer() {
               } else {
                 hls.destroy();
                 hls = null;
-                if (currentEmbed) setUseIframe(true);
+                failover();
               }
               break;
             default:
@@ -482,7 +513,7 @@ function VideoPlayer() {
               } else {
                 hls.destroy();
                 hls = null;
-                if (currentEmbed) setUseIframe(true);
+                failover();
               }
               break;
           }
@@ -957,6 +988,46 @@ function VideoPlayer() {
     });
   };
 
+  // Nguồn của 1 server (dữ liệu cũ chưa gắn nhãn = KKPhim)
+  const srcOf = (sv) => sv?.source || "s1";
+  const serverList = currentAllServers || [];
+  const currentSource = srcOf(serverList[activeServerIdx]);
+  const availableSources = SOURCES.filter((src) => serverList.some((sv) => srcOf(sv) === src.id));
+  const versionsOfCurrent = serverList
+    .map((sv, idx) => ({ sv, idx }))
+    .filter(({ sv }) => srcOf(sv) === currentSource);
+
+  // Đổi sang nguồn khác: giữ phiên bản đang xem nếu nguồn kia có, và phải có đúng tập đang xem
+  const switchSource = (sourceId) => {
+    if (sourceId === currentSource) return false;
+    const curVersion = serverList[activeServerIdx]?.version || serverList[activeServerIdx]?.server_name;
+    const candidates = serverList
+      .map((sv, idx) => ({ sv, idx }))
+      .filter(({ sv }) => srcOf(sv) === sourceId);
+    if (!candidates.length) return false;
+    const hasEp = ({ sv }) => (sv.server_data || sv.items || []).some((e) => e.name === currentEpName);
+    const pick = candidates.find((c) => hasEp(c) && (c.sv.version || c.sv.server_name) === curVersion) ||
+      candidates.find(hasEp) || candidates[0];
+    setFailoverNote("");
+    handleSwitchLanguage(pick.idx);
+    return true;
+  };
+
+  // Link KKPhim hỏng hẳn -> tự sang Nguồn C, rồi VSMOV (chỉ nguồn có đúng tập đang xem)
+  failoverRef.current = () => {
+    if (currentSource !== "s1") return false; // đang ở nguồn dự phòng rồi
+    for (const src of ["s2", "s3"]) {
+      const ok = serverList.some((sv) => srcOf(sv) === src &&
+        (sv.server_data || []).some((e) => e.name === currentEpName));
+      if (ok && switchSource(src)) {
+        setFailoverNote(`${sourceLabel("s1")} không phát được tập này nên đã tự chuyển sang ${sourceLabel(src)}.`);
+        return true;
+      }
+    }
+    return false;
+  };
+
+
   // Khuôn nút điều khiển: tròn 40px, icon 24px, rê thì nền mờ (mọi nút cùng một cỡ)
   const CTRL = "flex size-10 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/15 hover:text-white";
   // Khuôn menu bật lên từ thanh điều khiển (phiên bản, tốc độ)
@@ -1067,8 +1138,9 @@ function VideoPlayer() {
           }}
           onPointerLeave={(e) => { if (e.pointerType === "mouse" && isPlaying && !showEpisodes && !showLangMenu && !showSettings && !isAutoNexting) setShowControls(false); }}
         >
+          {/* referrerPolicy: trang đặt no-referrer chung, nhưng trình nhúng của máy chủ 2 trả 403 khi không có Referer */}
           {useIframe ? (
-            <iframe src={currentEmbed?.replace("http://", "https://")} className="absolute inset-0 w-full h-full" frameBorder="0" allowFullScreen allow="autoplay" />
+            <iframe src={currentEmbed?.replace("http://", "https://")} className="absolute inset-0 w-full h-full" frameBorder="0" allowFullScreen allow="autoplay; fullscreen; picture-in-picture" referrerPolicy="strict-origin-when-cross-origin" />
           ) : (
             <>
               {/* Ánh sáng mờ lấp các dải sọc đen (nằm sau <video>) */}
@@ -1428,22 +1500,22 @@ function VideoPlayer() {
                   </div>
 
                   <div className="relative flex shrink-0 items-center gap-0.5 md:gap-1">
-                    {currentAllServers?.length > 1 && (
+                    {versionsOfCurrent.length > 1 && (
                       <div className="relative">
-                        <button onClick={(e) => { e.stopPropagation(); setShowLangMenu(!showLangMenu); setShowSettings(false); setShowEpisodes(false); }} className={`${CTRL} ${showLangMenu ? 'bg-white/15 text-white' : ''}`} aria-label="Phiên bản" title="Phiên bản (Vietsub / Thuyết minh)">
+                        <button onClick={(e) => { e.stopPropagation(); setShowLangMenu(!showLangMenu); setShowSettings(false); setShowEpisodes(false); }} className={`${CTRL} ${showLangMenu ? 'bg-white/15 text-white' : ''}`} aria-label="Phiên bản" title="Phiên bản (Vietsub / Lồng tiếng / Thuyết minh)">
                           <SubtitlesIcon className="text-[24px]" />
                         </button>
                         {showLangMenu && (
                           <div className={MENU}>
                             <span className="px-3 pb-1.5 pt-1 text-xs text-white/50">Phiên bản</span>
-                            {currentAllServers.map((server, index) => (
+                            {versionsOfCurrent.map(({ sv, idx }) => (
                               <button
-                                key={index}
-                                onClick={(e) => { e.stopPropagation(); handleSwitchLanguage(index); }}
-                                className={`flex h-10 items-center justify-between rounded-lg px-3 text-left text-sm transition-colors ${activeServerIdx === index ? 'bg-white/10 font-medium text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'}`}
+                                key={idx}
+                                onClick={(e) => { e.stopPropagation(); handleSwitchLanguage(idx); }}
+                                className={`flex h-10 items-center justify-between rounded-lg px-3 text-left text-sm transition-colors ${activeServerIdx === idx ? 'bg-white/10 font-medium text-white' : 'text-white/75 hover:bg-white/10 hover:text-white'}`}
                               >
-                                {server.server_name}
-                                {activeServerIdx === index && <span className="material-symbols-outlined text-[18px]">check</span>}
+                                {sv.version || sv.server_name}
+                                {activeServerIdx === idx && <span className="material-symbols-outlined text-[18px]">check</span>}
                               </button>
                             ))}
                           </div>
@@ -1553,33 +1625,76 @@ function VideoPlayer() {
       </div>
 
         {/* --- THANH "CONTROL CENTER" --- */}
-        {/* Nguồn phát: chọn server chính (HLS) hay dự phòng (nhúng) */}
-        <div className="relative z-10 mt-4 flex flex-col gap-3 rounded-2xl border border-line bg-card/80 p-4 sm:flex-row sm:items-center sm:justify-between md:mt-6">
-          <div className="flex items-center gap-3">
+        {/* ĐANG PHÁT: chọn MÁY CHỦ (nơi lấy phim) và TRÌNH PHÁT (cách phát) — phiên bản Vietsub / Lồng tiếng
+            chọn ở nút phụ đề trong trình phát.
+            - Trình phát chính: trình phát của web (m3u8): tự bỏ quảng cáo, nhớ chỗ đang xem, ánh sáng nền, phím tắt
+            - Trình phát phụ: trình phát nhúng của máy chủ (embed): dùng khi trình phát chính không chạy
+            Máy chủ 2, 3 chỉ có trình phát phụ. */}
+        <div className="relative z-10 mt-4 rounded-2xl border border-line bg-card/80 p-4 md:mt-6">
+          <div className="flex items-start gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-cat-2/15 text-cat-2" aria-hidden="true">
               <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>dns</span>
             </span>
-            <div>
-              <p className="text-sm font-medium text-white">Nguồn phát: {useIframe ? "Dự phòng" : "Chính"}</p>
-              <p className="text-xs text-white/55">Phim giật hoặc không chạy thì đổi nguồn khác.</p>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-white">
+                Đang phát: {sourceLabel(currentSource)}
+                <span className="font-normal text-white/55">
+                  {" · "}{serverList[activeServerIdx]?.version || serverList[activeServerIdx]?.server_name || "Vietsub"}
+                  {" · "}{useIframe ? "Trình phát phụ" : "Trình phát chính"}
+                </span>
+              </p>
+              <p className={`mt-0.5 text-xs ${failoverNote ? "text-amber-300/90" : "text-white/55"}`}>
+                {failoverNote || (useIframe
+                  ? "Trình phát nhúng của máy chủ: không tự bỏ quảng cáo, không nhớ chỗ đang xem."
+                  : "Tự bỏ qua quảng cáo và nhớ chỗ đang xem. Phim giật hoặc không chạy thì đổi máy chủ hoặc trình phát.")}
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center">
-            <button
-              onClick={() => {
-                // Không có link tương ứng thì đổi qua sẽ ra màn hình đen -> bỏ qua
-                if (useIframe && !currentVideo) return;
-                if (!useIframe && !currentEmbed) return;
-                if (!useIframe) saveToFirebase();
-                setUseIframe(!useIframe);
-              }}
-              disabled={(useIframe && !currentVideo) || (!useIframe && !currentEmbed)}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-line-strong px-4 text-sm font-medium text-white transition-colors hover:bg-white/5 disabled:opacity-40 sm:w-auto"
-            >
-              <span className="material-symbols-outlined text-[20px]">swap_horiz</span>
-              {useIframe ? "Đổi về nguồn chính" : "Đổi sang nguồn dự phòng"}
-            </button>
+          <div className="mt-4 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2.5">
+            {availableSources.length > 1 && (
+              <>
+                <span className="text-xs text-white/50">Máy chủ</span>
+                <div className="scrollbar-clean flex max-w-full gap-1 justify-self-start overflow-x-auto rounded-xl bg-white/[0.04] p-1" role="tablist" aria-label="Máy chủ">
+                  {availableSources.map((src) => (
+                    <button
+                      key={src.id}
+                      role="tab"
+                      aria-selected={currentSource === src.id}
+                      onClick={() => { if (!useIframe) saveToFirebase(); switchSource(src.id); }}
+                      className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-3.5 text-sm transition-colors ${currentSource === src.id ? "bg-white/10 font-medium text-white" : "text-white/65 hover:text-white"}`}
+                    >
+                      {src.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            <span className="text-xs text-white/50">Trình phát</span>
+            <div className="flex gap-1 justify-self-start rounded-xl bg-white/[0.04] p-1" role="tablist" aria-label="Trình phát">
+              {[
+                { id: "main", label: "Chính", active: !useIframe, available: !!currentVideo },
+                { id: "embed", label: "Phụ", active: useIframe, available: !!currentEmbed },
+              ].map((mode) => (
+                <button
+                  key={mode.id}
+                  role="tab"
+                  aria-selected={mode.active}
+                  disabled={!mode.available}
+                  title={mode.available ? undefined : "Máy chủ này không có trình phát này"}
+                  onClick={() => {
+                    if (mode.active || !mode.available) return;
+                    if (!useIframe) saveToFirebase();
+                    setFailoverNote("");
+                    setUseIframe(mode.id === "embed");
+                  }}
+                  className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-3.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${mode.active ? "bg-white/10 font-medium text-white" : "text-white/65 enabled:hover:text-white"}`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
