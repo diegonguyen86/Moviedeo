@@ -102,7 +102,7 @@ const fetchAndCache = async (url) => {
       console.warn("Lỗi gọi API (cả trực tiếp và proxy):", url);
     }
   }
-  // PhimAPI sập / bị chặn hẳn -> lấy danh sách / chi tiết từ nguồn dự phòng (Nguồn C)
+  // PhimAPI sập / bị chặn hẳn -> lấy danh sách / chi tiết từ nguồn dự phòng (VSMOV)
   const backup = await backupMirror(url);
   if (backup) {
     setCachedData(url, backup);
@@ -112,27 +112,24 @@ const fetchAndCache = async (url) => {
 };
 
 // =====================================================================
-// NHIỀU NGUỒN PHIM: KKPhim (chính) + Nguồn C + VSMOV (dự phòng)
+// NHIỀU NGUỒN PHIM: KKPhim (chính) + VSMOV (dự phòng)
+// (Nguồn C đã thử và bỏ 11/2026: trình nhúng của họ không phát được.)
 //
-// Phân biệt 2 khái niệm (trước đây bị trộn chung 1 danh sách "Nguồn C · Vietsub #1"):
-//   - NGUỒN PHIM (source): nơi cung cấp phim — s1 (KKPhim) | s2 (Nguồn C) | s3 (VSMOV)
+// Phân biệt 2 khái niệm:
+//   - NGUỒN PHIM (source): nơi cung cấp phim — s1 (KKPhim) | s2 (VSMOV)
 //   - PHIÊN BẢN (version): bản ngôn ngữ trong 1 nguồn — Vietsub | Lồng tiếng | Thuyết minh | 4K...
 // Mỗi server trong episodes[] có: source, version, server_name (= version), backup (nguồn khác KKPhim).
 //
 // Cách dùng nguồn dự phòng:
-//  1. Danh mục: KKPhim không trả lời được (kể cả qua proxy) -> đọc danh sách / tìm kiếm / chi tiết từ
-//     Nguồn C, rồi VSMOV (đổi về đúng định dạng KKPhim mà web đang đọc).
-//  2. Server phát: mỗi phim được ghép thêm server của Nguồn C và VSMOV (tìm ĐÚNG phim theo mã TMDB,
-//     không đoán theo tên). Link KKPhim hỏng -> trình phát tự chuyển Nguồn C, rồi VSMOV.
-//  Nguồn C và VSMOV chỉ có link nhúng (embed) -> phát bằng trình phát nhúng của họ
-//  (không tự bỏ quảng cáo / lưu tiến độ). Trình nhúng Nguồn C trả 403 nếu không có Referer
-//  -> iframe trong VideoPlayer.jsx đặt referrerPolicy.
+//  1. Danh mục: KKPhim không trả lời được (kể cả qua proxy) -> đọc danh sách / tìm kiếm / chi tiết từ VSMOV.
+//  2. Server phát: mỗi phim được ghép thêm server của VSMOV (tìm ĐÚNG phim theo mã TMDB,
+//     không đoán theo tên). Link KKPhim hỏng -> trình phát tự chuyển sang VSMOV.
+//  VSMOV chỉ có link nhúng (embed) -> phát bằng trình phát nhúng của họ (không tự bỏ quảng cáo / lưu tiến độ).
 // =====================================================================
 export const SOURCES = [
-  // Tên hiển thị trung tính, không lộ tên nhà cung cấp (s1 = KKPhim, s2 = Nguồn C, s3 = VSMOV)
+  // Tên hiển thị trung tính, không lộ tên nhà cung cấp (s1 = KKPhim, s2 = VSMOV)
   { id: "s1", label: "Máy chủ 1" },
   { id: "s2", label: "Máy chủ 2" },
-  { id: "s3", label: "Máy chủ 3" },
 ];
 export const sourceLabel = (id) => SOURCES.find((s) => s.id === id)?.label || "Máy chủ 1";
 
@@ -202,93 +199,12 @@ const pagedList = (items, pagination, source) => ({
   status: true, items, pagination, data: { items, params: { pagination } }, source,
 });
 
-// ----------------------------- NGUỒN C -----------------------------
-// Tài liệu: https://phim.nguonc.com/api-document — định dạng KHÁC KKPhim nên phải đổi lại.
-const ncClient = axios.create({ baseURL: "https://phim.nguonc.com/api", timeout: 8000 });
-
-// Nguồn C đặt NGƯỢC tên ảnh: thumb_url là ảnh dọc, poster_url là ảnh ngang.
-const ncMovie = (it = {}) => {
-  const groups = Object.values(it.category || {});
-  const groupList = (name) => (groups.find((g) => g?.group?.name === name)?.list || [])
-    .map((c) => ({ id: c.id, name: c.name, slug: toSlug(c.name) }));
-  const split = (v) => (v ? String(v).split(",").map((x) => x.trim()).filter(Boolean) : []);
-  return {
-    name: it.name || "",
-    origin_name: it.original_name || "",
-    slug: it.slug,
-    year: it.year ? Number(it.year) || it.year : "",
-    poster_url: it.thumb_url || it.poster_url_webp || "",
-    thumb_url: it.poster_url || it.thumb_url || "",
-    quality: it.quality || "HD",
-    lang: it.language || "Vietsub",
-    episode_current: it.current_episode || "",
-    episode_total: it.total_episodes ? String(it.total_episodes) : "",
-    time: it.time || "",
-    content: it.description || "",
-    actor: split(it.casts),
-    director: split(it.director),
-    category: groupList("Thể loại"),
-    country: groupList("Quốc gia"),
-    tmdb: it.tmdb?.id ? { ...it.tmdb, id: String(it.tmdb.id) } : null,
-  };
-};
-
-const ncEpisodes = (episodes) => (episodes || [])
-  .map((sv) => ({
-    server_name: sv.server_name,
-    server_data: (sv.items || []).filter((ep) => ep.embed || ep.m3u8).map((ep) => ({
-      name: ep.name, slug: ep.slug, filename: ep.name,
-      link_embed: ep.embed || "", link_m3u8: ep.m3u8 || "",
-    })),
-  }))
-  .filter((sv) => sv.server_data.length > 0);
-
-const ncPagination = (pg = {}) => ({
-  totalItems: pg.total_items || 0,
-  totalItemsPerPage: pg.items_per_page || 10,
-  currentPage: pg.current_page || 1,
-  totalPages: pg.total_page || 1,
-});
-
-const NGUONC = {
-  id: "s2",
-  get: async (path) => {
-    const key = "nc:" + path;
-    const cached = getCachedData(key);
-    if (cached) return cached;
-    const data = (await ncClient.get(path))?.data;
-    if (data && data.status !== "error" && data.status !== false) setCachedData(key, data);
-    return data;
-  },
-  async list(kind, slug, page) {
-    const path = {
-      new: `/films/phim-moi-cap-nhat?page=${page}`,
-      "danh-sach": `/films/danh-sach/${slug}?page=${page}`,
-      "the-loai": `/films/the-loai/${slug}?page=${page}`,
-      "quoc-gia": `/films/quoc-gia/${slug}?page=${page}`,
-      nam: `/films/nam-phat-hanh/${slug}?page=${page}`,
-      search: `/films/search?keyword=${encodeURIComponent(slug)}&page=${page}`,
-    }[kind];
-    const nc = await this.get(path);
-    const items = (nc?.items || []).map(ncMovie).filter((m) => m.slug);
-    return items.length ? pagedList(items, ncPagination(nc.paginate), this.id) : null;
-  },
-  async detail(slug) {
-    const d = await this.get(`/film/${slug}`);
-    if (!d?.movie) return null;
-    return { status: true, msg: "", movie: ncMovie(d.movie), episodes: ncEpisodes(d.movie.episodes) };
-  },
-  async search(keyword) {
-    return (await this.list("search", keyword, 1))?.items || [];
-  },
-};
-
 // ----------------------------- VSMOV -----------------------------
 // Tài liệu: https://vsmov.com/api — cùng định dạng KKPhim (chỉ có link_embed, không có m3u8).
 const vsClient = axios.create({ baseURL: "https://vsmov.com/api", timeout: 8000 });
 
 const VSMOV = {
-  id: "s3",
+  id: "s2",
   get: async (path) => {
     const key = "vs:" + path;
     const cached = getCachedData(key);
@@ -323,8 +239,7 @@ const VSMOV = {
   },
 };
 
-// Thứ tự dự phòng: Nguồn C trước (VSMOV phát hay bị giật), rồi VSMOV
-const BACKUP_PROVIDERS = [NGUONC, VSMOV];
+const BACKUP_PROVIDERS = [VSMOV];
 
 // Đổi đường dẫn KKPhim -> lời gọi tương ứng của từng nguồn dự phòng (nguồn đầu tiên trả được là dùng)
 const backupMirror = async (url) => {
@@ -357,7 +272,7 @@ const backupMirror = async (url) => {
 // Tìm slug của phim trên 1 nguồn dự phòng (nhớ 24 giờ, kể cả "không có" để khỏi tìm lại)
 const lookups = new Map();
 const findSlugOn = (provider, movie) => {
-  const key = `${provider.id}_match_${movie.slug}`;
+  const key = `${provider.id}_m2_${movie.slug}`;
   const cached = getCachedData(key);
   if (cached) return Promise.resolve(cached.slug || null);
   if (lookups.has(key)) return lookups.get(key);
@@ -391,7 +306,7 @@ const serversFrom = async (provider, movie, primaryServers) => {
 };
 
 /**
- * Server của các nguồn dự phòng (Nguồn C, VSMOV) cho 1 phim của KKPhim, theo thứ tự nguồn.
+ * Server của các nguồn dự phòng (VSMOV) cho 1 phim của KKPhim, theo thứ tự nguồn.
  * Mỗi server: { source, version, server_name, backup: true, server_data[] }.
  */
 export const apiGetBackupServers = async (movie, primaryServers = []) => {

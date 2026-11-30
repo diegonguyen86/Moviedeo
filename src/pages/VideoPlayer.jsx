@@ -40,9 +40,9 @@ function VideoPlayer() {
   const controlsTimeoutRef = useRef(null);
   const controlsShownAtRef = useRef(0);
   const progressBarRef = useRef(null);
-  // Nguồn chính hỏng -> tự chuyển sang server dự phòng (Nguồn C) (gán ở dưới, sau handleSwitchLanguage)
+  // Nguồn chính hỏng -> tự chuyển sang server dự phòng (gán ở dưới, sau handleSwitchLanguage)
   const failoverRef = useRef(null);
-  // Thông báo "KKPhim lỗi -> đã tự chuyển sang Nguồn C" (hiện ở thẻ Nguồn phim dưới khung phát)
+  // Thông báo "Máy chủ 1 lỗi -> đã tự chuyển sang máy chủ 2" (hiện ở thẻ Nguồn phim dưới khung phát)
   const [failoverNote, setFailoverNote] = useState("");
 
   const [activeServerIdx, setActiveServerIdx] = useState(currentServerIndex || 0);
@@ -200,7 +200,7 @@ function VideoPlayer() {
     apiGetPhimDetail(currentSlug)
       .then((res) => {
         if (!isMounted || !res || !res.movie) return;
-        // Ghép server dự phòng (Nguồn C) nếu danh sách hiện tại chưa có (vd: trang chi tiết mở trước khi tìm xong)
+        // Ghép server dự phòng nếu danh sách hiện tại chưa có (vd: trang chi tiết mở trước khi tìm xong)
         if (!res.source || res.source === "s1") {
           apiGetBackupServers(res.movie, res.episodes || []).then((extra) => {
             if (!isMounted || !extra.length) return;
@@ -1013,10 +1013,10 @@ function VideoPlayer() {
     return true;
   };
 
-  // Link KKPhim hỏng hẳn -> tự sang Nguồn C, rồi VSMOV (chỉ nguồn có đúng tập đang xem)
+  // Link máy chủ 1 hỏng hẳn -> tự sang máy chủ dự phòng (chỉ nguồn có đúng tập đang xem)
   failoverRef.current = () => {
     if (currentSource !== "s1") return false; // đang ở nguồn dự phòng rồi
-    for (const src of ["s2", "s3"]) {
+    for (const src of ["s2"]) {
       const ok = serverList.some((sv) => srcOf(sv) === src &&
         (sv.server_data || []).some((e) => e.name === currentEpName));
       if (ok && switchSource(src)) {
@@ -1138,9 +1138,9 @@ function VideoPlayer() {
           }}
           onPointerLeave={(e) => { if (e.pointerType === "mouse" && isPlaying && !showEpisodes && !showLangMenu && !showSettings && !isAutoNexting) setShowControls(false); }}
         >
-          {/* referrerPolicy: trang đặt no-referrer chung, nhưng trình nhúng của máy chủ 2 trả 403 khi không có Referer */}
+          {/* no-referrer: không cho trình nhúng biết địa chỉ web mình */}
           {useIframe ? (
-            <iframe src={currentEmbed?.replace("http://", "https://")} className="absolute inset-0 w-full h-full" frameBorder="0" allowFullScreen allow="autoplay; fullscreen; picture-in-picture" referrerPolicy="strict-origin-when-cross-origin" />
+            <iframe src={currentEmbed?.replace("http://", "https://")} className="absolute inset-0 w-full h-full" frameBorder="0" allowFullScreen allow="autoplay; fullscreen; picture-in-picture" referrerPolicy="no-referrer" />
           ) : (
             <>
               {/* Ánh sáng mờ lấp các dải sọc đen (nằm sau <video>) */}
@@ -1500,7 +1500,8 @@ function VideoPlayer() {
                   </div>
 
                   <div className="relative flex shrink-0 items-center gap-0.5 md:gap-1">
-                    {versionsOfCurrent.length > 1 && (
+                    {/* Luôn hiện (kể cả máy chủ chỉ có 1 bản) để người xem biết đang xem bản nào */}
+                    {versionsOfCurrent.length > 0 && (
                       <div className="relative">
                         <button onClick={(e) => { e.stopPropagation(); setShowLangMenu(!showLangMenu); setShowSettings(false); setShowEpisodes(false); }} className={`${CTRL} ${showLangMenu ? 'bg-white/15 text-white' : ''}`} aria-label="Phiên bản" title="Phiên bản (Vietsub / Lồng tiếng / Thuyết minh)">
                           <SubtitlesIcon className="text-[24px]" />
@@ -1518,6 +1519,9 @@ function VideoPlayer() {
                                 {activeServerIdx === idx && <span className="material-symbols-outlined text-[18px]">check</span>}
                               </button>
                             ))}
+                            {versionsOfCurrent.length === 1 && (
+                              <span className="px-3 pb-1 pt-1.5 text-xs leading-snug text-white/45">Phim này chỉ có 1 phiên bản trên {sourceLabel(currentSource).toLowerCase()}.</span>
+                            )}
                           </div>
                         )}
                       </div>
