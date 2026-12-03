@@ -102,7 +102,8 @@ export default function MovieCard({ movie }) {
               allServers: allServers,
               currentServerIndex: targetServerIdx,
               posterUrl: getFullImageUrl(data.movie.poster_url),
-              cloudProgress: movie.progress
+              cloudProgress: movie.progress,
+              cloudProgressAt: movie.lastWatchedAt || 0
             }
           });
           return;

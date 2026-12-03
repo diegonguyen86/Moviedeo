@@ -12,6 +12,29 @@ import { PlayIcon, PauseIcon, Back10Icon, Fwd10Icon, VolumeIcon, EpisodesIcon, S
 import { apiGetRelatedSeasons, apiGetPhimDetail, apiGetPhimTheoTheLoai, apiGetBackupServers, SOURCES, sourceLabel } from "../api/api";
 import { findAdBreaks } from "../utils/adBreaks";
 
+// =====================================================================
+// VỊ TRÍ XEM LƯU TRONG MÁY: lưu kèm thời điểm {t, at} để so với bản trên tài khoản (Firestore).
+// LỖI CŨ: bản trong máy LUÔN thắng -> xem trên TV tới phút 40, mở PC (từng xem tập đó tới phút 5)
+// thì PC quay về phút 5, rồi còn lưu đè mất vị trí của TV. Giờ bản nào lưu GẦN ĐÂY HƠN thì dùng bản đó.
+// (Bản cũ chỉ là số, không có thời điểm -> coi là cũ hơn bản trên tài khoản.)
+// =====================================================================
+const readLocalProgress = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw == null) return null;
+    if (raw.startsWith("{")) {
+      const o = JSON.parse(raw);
+      return { t: Number(o.t) || 0, at: Number(o.at) || 0 };
+    }
+    return { t: parseFloat(raw) || 0, at: 0 };
+  } catch {
+    return null;
+  }
+};
+const writeLocalProgress = (key, t) => {
+  try { localStorage.setItem(key, JSON.stringify({ t: Number(t) || 0, at: Date.now() })); } catch { /* đầy bộ nhớ */ }
+};
+
 const toFullImageUrl = (url) => {
   if (!url) return "";
   return url.startsWith("http") ? url : `https://phimimg.com/${url}`;
@@ -33,7 +56,7 @@ function VideoPlayer() {
   const { id } = useParams(); 
   const { user } = useAuth();
   
-  const { videoUrl, embedFallback, movieName, epName, allServers, currentServerIndex, posterUrl, cloudProgress } = location.state || {};
+  const { videoUrl, embedFallback, movieName, epName, allServers, currentServerIndex, posterUrl, cloudProgress, cloudProgressAt } = location.state || {};
 
   const videoRef = useRef(null);
   const playerWrapperRef = useRef(null);
@@ -322,7 +345,7 @@ function VideoPlayer() {
 
       // Backup tiến trình vào máy để chắc chắn 100% không mất
       if (progressToSave >= 0) {
-        localStorage.setItem(`progress_${currentSlug}_${epToSave}`, progressToSave);
+        writeLocalProgress(`progress_${currentSlug}_${epToSave}`, progressToSave);
       }
 
       const historyRef = doc(db, "users", user.uid, "watchHistory", currentSlug);
@@ -392,10 +415,18 @@ function VideoPlayer() {
 
     let hls;
     const safeVideoUrl = currentVideo.replace("http://", "https://");
-    const localTime = localStorage.getItem(`progress_${currentSlug}_${currentEpName}`);
-    
-    // Dùng activeCloudProgress thay vì cloudProgress
-    const savedTime = activeCloudProgress || localTime;
+    // Chỗ bắt đầu xem: bản lưu GẦN ĐÂY NHẤT giữa máy này và tài khoản (thiết bị khác: TV, điện thoại...)
+    const progressKey = `progress_${currentSlug}_${currentEpName}`;
+    const cloudAt = Number(cloudProgressAt) || 0;
+    const pickResumeTime = () => {
+      const local = readLocalProgress(progressKey);
+      const cloud = activeCloudProgress ? Number(activeCloudProgress) : null;
+      if (cloud == null) return local?.t || 0;
+      if (!local) return cloud;
+      // Không biết lúc nào tài khoản được lưu -> tin tài khoản (an toàn khi đổi thiết bị)
+      if (!cloudAt) return cloud;
+      return local.at > cloudAt ? local.t : cloud;
+    };
 
     // QUAN TRỌNG: Đặt lại thời gian về 0 trước khi nạp video mới để tránh lỗi dính thời gian của tập cũ
     video.currentTime = 0;
@@ -413,7 +444,7 @@ function VideoPlayer() {
     let disposed = false;
 
     const onLoadedMetadata = () => {
-      video.currentTime = savedTime ? parseFloat(savedTime) : 0;
+      video.currentTime = pickResumeTime();
       video.play().catch(() => {});
     };
 
@@ -428,8 +459,7 @@ function VideoPlayer() {
       }
       if (retryCount < 3) {
         retryCount++;
-        const freshestTime = localStorage.getItem(`progress_${currentSlug}_${currentEpName}`);
-        const recoverTime = freshestTime ? parseFloat(freshestTime) : (savedTime ? parseFloat(savedTime) : 0);
+        const recoverTime = pickResumeTime();
         video.src = safeVideoUrl;
         video.load();
         video.currentTime = recoverTime;
@@ -462,8 +492,7 @@ function VideoPlayer() {
       
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         // Lấy lại tiến trình mới nhất phòng khi crash
-        const freshestTime = localStorage.getItem(`progress_${currentSlug}_${currentEpName}`);
-        video.currentTime = freshestTime ? parseFloat(freshestTime) : (savedTime ? parseFloat(savedTime) : 0);
+        video.currentTime = pickResumeTime();
         if (autoPlay) {
           video.play().catch(() => {});
         }
@@ -536,7 +565,7 @@ function VideoPlayer() {
         saveProgressRef.current();
         if (video) {
           wasPlayingBeforeHidden = !video.paused;
-          localStorage.setItem(`progress_${currentSlug}_${currentEpName}`, video.currentTime);
+          writeLocalProgress(`progress_${currentSlug}_${currentEpName}`, video.currentTime);
         }
       }
     };
@@ -851,7 +880,7 @@ function VideoPlayer() {
       if (checkAdSkip(current)) return;
       setCurrentTime(current);
       if (Math.abs(current - lastSavedTimeRef.current) >= 1) {
-        localStorage.setItem(`progress_${currentSlug}_${currentEpName}`, current);
+        writeLocalProgress(`progress_${currentSlug}_${currentEpName}`, current);
         lastSavedTimeRef.current = current;
       }
     }
@@ -902,6 +931,35 @@ function VideoPlayer() {
     if (showControls) handleUserActivity();
     return () => clearTimeout(controlsTimeoutRef.current);
   }, [isPlaying, showSettings, showEpisodes, showLangMenu, isAutoNexting]);
+
+  // Bấm ra ngoài menu (Phiên bản / Tốc độ / Danh sách tập) -> đóng menu.
+  // Chỉ chặn cú bấm đó (không play/pause video) để người xem không bị giật mình.
+  useEffect(() => {
+    if (!showLangMenu && !showSettings && !showEpisodes) return;
+    const onDown = (e) => {
+      if (e.target.closest?.("[data-player-menu]")) return;
+      setShowLangMenu(false);
+      setShowSettings(false);
+      setShowEpisodes(false);
+      const playerEl = playerWrapperRef.current;
+      // Bấm vào hình video (không phải nút) -> chỉ đóng menu, không play/pause
+      if (playerEl && playerEl.contains(e.target) && !e.target.closest?.("button, input, a")) {
+        const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+        playerEl.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => playerEl.removeEventListener("click", swallow, { capture: true }), 600);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      setShowLangMenu(false); setShowSettings(false); setShowEpisodes(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showLangMenu, showSettings, showEpisodes]);
 
   // PHÍM TẮT (giống YouTube). Handler mới mỗi lần vẽ (qua ref) -> luôn thấy đúng tập kế / âm lượng hiện tại.
   //  Space/K phát-dừng · F toàn màn hình · M tắt tiếng · I hình trong hình · J/← lùi 10s · L/→ tới 10s
@@ -1029,7 +1087,7 @@ function VideoPlayer() {
 
 
   // Khuôn nút điều khiển: tròn 40px, icon 24px, rê thì nền mờ (mọi nút cùng một cỡ)
-  const CTRL = "flex size-10 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/15 hover:text-white";
+  const CTRL = "flex size-10 items-center justify-center rounded-full text-white/90 outline-none transition-colors hover:bg-white/15 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70";
   // Khuôn menu bật lên từ thanh điều khiển (phiên bản, tốc độ)
   const MENU = "animate-fade-in absolute bottom-full right-0 z-50 mb-3 flex w-44 flex-col gap-0.5 rounded-xl border border-white/10 bg-raised/95 p-1.5 shadow-2xl";
 
@@ -1384,7 +1442,7 @@ function VideoPlayer() {
               </div>
 
               {/* PANEL CHỌN TẬP */}
-              <div className={`absolute top-0 right-0 bottom-0 z-40 flex w-[80%] flex-col border-l border-white/10 bg-raised/95 transition-transform duration-300 ease-in-out supports-[backdrop-filter]:bg-raised/85 supports-[backdrop-filter]:backdrop-blur-xl sm:w-[340px] ${showEpisodes ? 'translate-x-0' : 'translate-x-full'}`}>
+              <div data-player-menu className={`absolute top-0 right-0 bottom-0 z-40 flex w-[80%] flex-col border-l border-white/10 bg-raised/95 transition-transform duration-300 ease-in-out supports-[backdrop-filter]:bg-raised/85 supports-[backdrop-filter]:backdrop-blur-xl sm:w-[340px] ${showEpisodes ? 'translate-x-0' : 'translate-x-full'}`}>
                 <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
                   <h3 className="text-base font-semibold text-white">Danh sách tập</h3>
                   <button onClick={() => setShowEpisodes(false)} className="flex size-9 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" aria-label="Đóng danh sách tập">
@@ -1502,7 +1560,7 @@ function VideoPlayer() {
                   <div className="relative flex shrink-0 items-center gap-0.5 md:gap-1">
                     {/* Luôn hiện (kể cả máy chủ chỉ có 1 bản) để người xem biết đang xem bản nào */}
                     {versionsOfCurrent.length > 0 && (
-                      <div className="relative">
+                      <div className="relative" data-player-menu>
                         <button onClick={(e) => { e.stopPropagation(); setShowLangMenu(!showLangMenu); setShowSettings(false); setShowEpisodes(false); }} className={`${CTRL} ${showLangMenu ? 'bg-white/15 text-white' : ''}`} aria-label="Phiên bản" title="Phiên bản (Vietsub / Lồng tiếng / Thuyết minh)">
                           <SubtitlesIcon className="text-[24px]" />
                         </button>
@@ -1527,11 +1585,11 @@ function VideoPlayer() {
                       </div>
                     )}
 
-                    <button onClick={(e) => { e.stopPropagation(); setShowEpisodes(!showEpisodes); setShowSettings(false); setShowLangMenu(false); }} className={`${CTRL} ${showEpisodes ? 'bg-white/15 text-white' : ''}`} aria-label="Danh sách tập" title="Danh sách tập">
+                    <button data-player-menu onClick={(e) => { e.stopPropagation(); setShowEpisodes(!showEpisodes); setShowSettings(false); setShowLangMenu(false); }} className={`${CTRL} ${showEpisodes ? 'bg-white/15 text-white' : ''}`} aria-label="Danh sách tập" title="Danh sách tập">
                       <EpisodesIcon className="text-[24px]" />
                     </button>
 
-                    <div className="relative">
+                    <div className="relative" data-player-menu>
                       <button onClick={(e) => { e.stopPropagation(); setShowSettings(!showSettings); setShowEpisodes(false); setShowLangMenu(false); }} className={`${CTRL} ${showSettings ? 'bg-white/15 text-white' : ''}`} aria-label="Tốc độ và ánh sáng nền" title="Tốc độ và ánh sáng nền">
                         {playbackRate !== 1
                           ? <span className="text-sm font-semibold tabular-nums">{playbackRate}x</span>

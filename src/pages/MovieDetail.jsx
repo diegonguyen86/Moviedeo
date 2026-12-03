@@ -145,6 +145,8 @@ export default function MovieDetail() {
   }, [id, user?.uid]);
 
   const goToEpisode = (ep, serverIndex = selectedServerIndex, cloudProgress = null) => {
+    // Thời điểm tài khoản lưu vị trí này (để trình phát so với bản lưu trong máy)
+    const cloudProgressAt = cloudProgress ? (history?.lastWatched?.toMillis?.() || 0) : 0;
     if (!ep) return;
     navigate(`/play/${id}`, {
       state: {
@@ -156,6 +158,7 @@ export default function MovieDetail() {
         currentServerIndex: serverIndex,
         posterUrl: getFullImageUrl(movieDetails.poster_url),
         cloudProgress,
+        cloudProgressAt,
       }
     });
   };

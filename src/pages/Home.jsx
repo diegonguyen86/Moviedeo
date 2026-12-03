@@ -118,7 +118,8 @@ function Home() {
             year: data.epName || data.year || "2024",
             isHistory: true, 
             rawEpName: data.epName,
-            progress: data.progress
+            progress: data.progress,
+            lastWatchedAt: data.lastWatched?.toMillis?.() || 0
           };
         });
         setWatchingHistory(movies);
