@@ -8,15 +8,102 @@ const APPLE_ICON = (
   <svg viewBox="0 0 24 24" className="size-5" fill="currentColor" aria-hidden="true"><path d="M16.365 21.439c-1.424.966-2.584.872-3.877.01-1.282-.857-2.673-.896-4.043.013-1.884 1.258-3.323.518-4.498-1.25-2.73-4.12-3.66-9.134-1.636-12.72 1.134-2.003 2.946-3.136 4.963-3.174 1.706-.033 3.238.995 4.148 1.054.912.06 2.687-1.127 4.707-1.026 1.834.053 3.407.785 4.394 2.115-3.626 2.05-3.084 6.814.395 8.192-1.035 2.502-2.316 4.887-4.553 6.786zm-2.825-18.423c-.782 1.028-2.062 1.637-3.342 1.503-.232-1.393.425-2.756 1.233-3.699.82-.988 2.146-1.632 3.37-1.488.225 1.346-.43 2.683-1.261 3.684z"/></svg>
 );
 
+// Mã của app Downloader trên TV (trỏ tới file APK bản TV)
+const TV_DOWNLOADER_CODE = "1115404";
+
 const PLATFORMS = [
   { key: "android", name: "Điện thoại Android", note: "Tệp APK", icon: ANDROID_ICON },
-  { key: "ios", name: "iPhone / iPad", note: "Tệp IPA, cài bằng sideload", icon: APPLE_ICON },
-  { key: "tv", name: "Smart TV Android", note: "Tệp APK cho TV", icon: <span className="material-symbols-outlined text-[20px]">tv</span> },
+  { key: "ios", name: "iPhone / iPad", note: "Tệp IPA, cài bằng Sideloadly", icon: APPLE_ICON },
+  { key: "tv", name: "Smart TV Android", note: "Cài bằng app Downloader", icon: <span className="material-symbols-outlined text-[20px]">tv</span> },
 ];
+
+// Mở sẵn hướng dẫn hợp với máy đang xem
+const detectPlatform = () => {
+  const ua = navigator.userAgent || "";
+  if (/iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "ios";
+  if (/Android/i.test(ua)) return /TV|AFT|BRAVIA|SmartTV/i.test(ua) ? "tv" : "android";
+  return null;
+};
+
+const Step = ({ n, children }) => (
+  <li className="flex gap-3">
+    <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-fg">{n}</span>
+    <div className="min-w-0 flex-1 text-[13px] leading-relaxed text-fg-2">{children}</div>
+  </li>
+);
+const B = ({ children }) => <span className="font-medium text-fg">{children}</span>;
+
+function TvCode() {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(TV_DOWNLOADER_CODE).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  };
+  return (
+    <div className="my-1 flex items-center justify-between gap-3 rounded-lg border border-line bg-black/30 px-3 py-2">
+      <span className="font-mono text-xl font-bold tracking-[0.2em] text-fg">{TV_DOWNLOADER_CODE}</span>
+      <button onClick={copy} className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-fg-3 transition-colors hover:bg-white/5 hover:text-fg">
+        <span className="material-symbols-outlined text-[16px]">{copied ? "check" : "content_copy"}</span>
+        {copied ? "Đã chép" : "Chép"}
+      </button>
+    </div>
+  );
+}
+
+function Guide({ platform }) {
+  if (platform === "android") {
+    return (
+      <ol className="space-y-2.5">
+        <Step n={1}>Bấm nút <B>Tải</B> ở trên (mở trang này bằng trình duyệt trên chính điện thoại).</Step>
+        <Step n={2}>Tải xong, mở tệp <B>.apk</B> trong thông báo hoặc mục Tệp đã tải xuống.</Step>
+        <Step n={3}>Nếu máy hỏi, chọn <B>Cài đặt</B> → bật <B>Cho phép từ nguồn này</B> cho trình duyệt, rồi quay lại bấm <B>Cài đặt</B>.</Step>
+        <Step n={4}>Nếu Play Protect cảnh báo, chọn <B>Thông tin chi tiết → Vẫn cài đặt</B>.</Step>
+        <Step n={5}>Mở app và đăng nhập. Các bản sau app sẽ <B>tự báo cập nhật</B>, không cần tải lại từ web.</Step>
+      </ol>
+    );
+  }
+  if (platform === "tv") {
+    return (
+      <ol className="space-y-2.5">
+        <Step n={1}>Trên TV, mở <B>CH Play</B> (hoặc Amazon Appstore), tìm và cài app <B>Downloader</B> (biểu tượng cam, của AFTVnews).</Step>
+        <Step n={2}>Mở Downloader, nếu được hỏi thì bấm <B>Allow</B> cho phép truy cập tệp.</Step>
+        <Step n={3}>Ở ô nhập địa chỉ, gõ mã sau rồi bấm <B>Go</B>:<TvCode /></Step>
+        <Step n={4}>Lần đầu, TV sẽ yêu cầu cho phép Downloader <B>cài ứng dụng không rõ nguồn</B> — bật lên rồi quay lại.</Step>
+        <Step n={5}>Bấm <B>Install / Cài đặt</B>, xong bấm <B>Open</B>. Có thể xoá tệp APK trong Downloader cho nhẹ máy.</Step>
+      </ol>
+    );
+  }
+  // iOS: Sideloadly (miễn phí, Windows + Mac, dùng Apple ID thường)
+  return (
+    <div className="space-y-3">
+      <p className="text-[13px] leading-relaxed text-fg-3">
+        App không có trên App Store nên cài qua máy tính bằng <B>Sideloadly</B> (miễn phí). Cần: máy tính Windows/Mac, cáp nối iPhone, một Apple ID.
+      </p>
+      <ol className="space-y-2.5">
+        <Step n={1}>Bấm <B>Tải</B> ở trên <B>trên máy tính</B> để lấy tệp <B>.ipa</B>.</Step>
+        <Step n={2}>
+          Cài Sideloadly từ trang chính thức{" "}
+          <a href="https://sideloadly.io" target="_blank" rel="noopener noreferrer" className="font-medium text-fg underline underline-offset-2">sideloadly.io</a>.
+          Trên Windows cần cài thêm <B>iTunes</B> và <B>iCloud</B> bản tải từ web Apple (không dùng bản Microsoft Store).
+        </Step>
+        <Step n={3}>Cắm iPhone vào máy tính, mở khoá máy và chọn <B>Tin cậy</B> máy tính này.</Step>
+        <Step n={4}>Mở Sideloadly, kéo tệp .ipa vào ô bên trái, nhập <B>Apple ID</B> của bạn, bấm <B>Start</B> (nhập mật khẩu Apple ID khi được hỏi).</Step>
+        <Step n={5}>Trên iPhone: <B>Cài đặt → Cài đặt chung → Quản lý VPN & thiết bị</B> → chọn Apple ID của bạn → <B>Tin cậy</B>.</Step>
+        <Step n={6}>iOS 16 trở lên: <B>Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển</B> → bật, máy khởi động lại rồi xác nhận <B>Bật</B>.</Step>
+      </ol>
+      <p className="rounded-lg bg-amber-400/10 px-3 py-2 text-[12px] leading-relaxed text-amber-200/90">
+        Apple ID miễn phí chỉ cho app chạy <B>7 ngày</B>. Hết hạn thì cắm máy và bấm Start lại trong Sideloadly (dữ liệu vẫn giữ nguyên).
+      </p>
+    </div>
+  );
+}
 
 export default function AppDownloadModal({ isOpen, onClose }) {
   const [releases, setReleases] = useState(null); // null = đang tải
   const [failed, setFailed] = useState(false);
+  const [openGuide, setOpenGuide] = useState(() => detectPlatform());
   // Header truyền onClose dạng hàm mới mỗi lần vẽ -> giữ trong ref để không gọi API lại liên tục
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; });
@@ -49,7 +136,7 @@ export default function AppDownloadModal({ isOpen, onClose }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="download-title"
-        className="animate-fade-in w-full max-w-md rounded-2xl border border-line bg-raised p-6 shadow-2xl"
+        className="animate-fade-in max-h-[90dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-line bg-raised p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-4">
@@ -67,8 +154,10 @@ export default function AppDownloadModal({ isOpen, onClose }) {
           {PLATFORMS.map((p) => {
             const info = releases?.[p.key];
             const url = info?.url;
+            const guideOpen = openGuide === p.key;
             return (
-              <li key={p.key} className="flex items-center gap-3 px-4 py-3.5">
+              <li key={p.key} className="px-4 py-3.5">
+                <div className="flex items-center gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-fg">{p.icon}</span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-fg">{p.name}</p>
@@ -89,7 +178,21 @@ export default function AppDownloadModal({ isOpen, onClose }) {
                     Tải
                   </a>
                 ) : (
-                  releases !== null && <span className="shrink-0 text-xs text-fg-3">Sắp có</span>
+                  releases !== null && p.key !== "tv" && <span className="shrink-0 text-xs text-fg-3">Sắp có</span>
+                )}
+                </div>
+                <button
+                  onClick={() => setOpenGuide(guideOpen ? null : p.key)}
+                  aria-expanded={guideOpen}
+                  className="mt-2 flex items-center gap-1 text-xs font-medium text-fg-3 transition-colors hover:text-fg"
+                >
+                  <span className="material-symbols-outlined text-[16px]">{guideOpen ? "expand_less" : "help"}</span>
+                  {guideOpen ? "Ẩn hướng dẫn" : "Hướng dẫn cài đặt"}
+                </button>
+                {guideOpen && (
+                  <div className="mt-3">
+                    <Guide platform={p.key} />
+                  </div>
                 )}
               </li>
             );
