@@ -6,6 +6,7 @@ import { useNotification } from "../context/NotificationContext";
 import { useAuth } from "../context/AuthContext";
 import { db } from "../firebase";
 import { deleteDoc, doc } from "firebase/firestore";
+import { pickResumeTarget } from "../utils/watchProgress";
 
 const FALLBACK_POSTER = "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?q=80&w=500&auto=format&fit=crop";
 
@@ -81,16 +82,10 @@ export default function MovieCard({ movie }) {
       const data = await apiGetPhimDetail(movie.id);
       if (data && data.status) {
         const allServers = data.episodes || [];
-        let targetEp = null;
-        let targetServerIdx = 0;
-
-        for (let i = 0; i < allServers.length; i++) {
-          const eps = allServers[i].server_data || allServers[i].items || [];
-          const found = eps.find(ep => ep.name === movie.rawEpName);
-          if (found) { targetEp = found; targetServerIdx = i; break; }
-        }
-
-        if (!targetEp) targetEp = (allServers[0]?.server_data || allServers[0]?.items || [])[0];
+        // Đúng bản đang xem (history.version) có tập đó -> bản khác có tập đó -> không còn tập đó: tập 1 từ 0s
+        const target = pickResumeTarget(allServers, { epName: movie.rawEpName, version: movie.version });
+        const targetEp = target?.ep || null;
+        const targetServerIdx = target?.serverIndex || 0;
 
         if (targetEp) {
           navigate(`/play/${data.movie.slug || movie.id}`, {
@@ -102,8 +97,9 @@ export default function MovieCard({ movie }) {
               allServers: allServers,
               currentServerIndex: targetServerIdx,
               posterUrl: getFullImageUrl(data.movie.poster_url),
-              cloudProgress: movie.progress,
-              cloudProgressAt: movie.lastWatchedAt || 0
+              // Không tìm thấy đúng tập đang xem dở -> KHÔNG tua tới số giây của tập đó
+              cloudProgress: target.matched ? movie.progress : null,
+              cloudProgressAt: target.matched ? (movie.lastWatchedAt || 0) : 0
             }
           });
           return;

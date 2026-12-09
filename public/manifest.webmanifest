@@ -1,0 +1,19 @@
+{
+  "name": "Phim Hay Quá Trời",
+  "short_name": "Phim Hay",
+  "description": "Xem phim cùng bạn bè, xem tiếp đúng chỗ, tải phim về xem không cần mạng.",
+  "lang": "vi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0b0e",
+  "theme_color": "#0b0b0e",
+  "icons": [
+    { "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/pwa-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon.png", "sizes": "500x500", "type": "image/png", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Phim đã tải", "url": "/phim-da-tai", "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }] }
+  ]
+}

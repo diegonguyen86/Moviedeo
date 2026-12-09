@@ -18,6 +18,9 @@ const BrowsePage = lazy(() => import("./pages/BrowsePage"));
 const TVLogin = lazy(() => import("./pages/TVLogin"));
 const TrendingManage = lazy(() => import("./pages/TrendingManage"));
 const AppLinksManage = lazy(() => import("./pages/AppLinksManage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const DownloadsPage = lazy(() => import("./pages/DownloadsPage"));
+const OfflinePlayer = lazy(() => import("./pages/OfflinePlayer"));
 
 // Khi trình duyệt rảnh (sau khi trang chủ đã hiện), tải sẵn các trang hay dùng -> bấm vào là mở ngay
 if (typeof window !== "undefined") {
@@ -52,6 +55,9 @@ function App() {
                 <Route path="movie/:id" element={<MovieDetail />} />
                 <Route path="search" element={<BrowsePage />} />
                 <Route path="profile" element={<UserProfile />} />
+                <Route path="cai-dat" element={<SettingsPage />} />
+                {/* Phim đã tải: mở được cả khi mất mạng (trạng thái đăng nhập + duyệt được nhớ trong máy) */}
+                <Route path="phim-da-tai" element={<DownloadsPage />} />
 
                 {/* Trang Admin (tự kiểm tra quyền bên trong) */}
                 <Route path="admin/trending" element={<TrendingManage />} />
@@ -60,6 +66,8 @@ function App() {
 
               {/* Trang xem phim (Tự bảo vệ bên trong component: phải đăng nhập + được duyệt) */}
               <Route path="/play/:id" element={<VideoPlayer />} />
+              {/* Xem phim đã tải về máy (không cần mạng, tự chặn người chưa đăng nhập / chưa duyệt) */}
+              <Route path="/phim-da-tai/xem/:slug/:epId" element={<OfflinePlayer />} />
 
               {/* Trang đăng nhập TV (Không có Menu) */}
               <Route path="/tv" element={<TVLogin />} />

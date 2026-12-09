@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../firebase";
@@ -10,6 +10,11 @@ import TrailerModal from "../components/TrailerModal";
 import CommentSection from "../components/CommentSection";
 import { DetailSkeleton } from "../components/Skeletons";
 import { useDelayedLoading } from "../hooks/useDelayedLoading";
+import { pickResumeTarget } from "../utils/watchProgress";
+import { isOfflineSupported } from "../utils/offlineDownloads";
+
+// Hộp chọn tập để tải về máy (chỉ tải code khi bấm "Tải về")
+const DownloadModal = lazy(() => import("../components/DownloadModal"));
 
 // Chuyển nội dung HTML của API thành chữ thuần (giữ xuống dòng, giải mã &amp; &quot; ...)
 const decodeHtmlText = (html) => {
@@ -59,6 +64,8 @@ export default function MovieDetail() {
   const [relatedSeasons, setRelatedSeasons] = useState([]);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
   const [history, setHistory] = useState(null); // tập đang xem dở của phim này
+  const [isDownloadOpen, setIsDownloadOpen] = useState(false);
+  const canDownload = isOfflineSupported();
 
   // Trailer & Watchlist state
   const [trailerKey, setTrailerKey] = useState(null);
@@ -144,6 +151,13 @@ export default function MovieDetail() {
     return () => { isCurrent = false; };
   }, [id, user?.uid]);
 
+  // Có lịch sử xem -> danh sách tập mở sẵn đúng bản đang xem dở (Vietsub / Lồng tiếng...)
+  useEffect(() => {
+    if (!history?.epName || !movieServers.length) return;
+    const t = pickResumeTarget(movieServers, history);
+    if (t?.matched) setSelectedServerIndex(t.serverIndex);
+  }, [history, movieServers]);
+
   const goToEpisode = (ep, serverIndex = selectedServerIndex, cloudProgress = null) => {
     // Thời điểm tài khoản lưu vị trí này (để trình phát so với bản lưu trong máy)
     const cloudProgressAt = cloudProgress ? (history?.lastWatched?.toMillis?.() || 0) : 0;
@@ -193,15 +207,10 @@ export default function MovieDetail() {
   const rawEpisodes = movieServers[selectedServerIndex]?.server_data || movieServers[selectedServerIndex]?.items || [];
   const currentEpisodes = Array.isArray(rawEpisodes) ? rawEpisodes : [];
 
-  // Tập đang xem dở (tìm ở mọi server)
-  let resumeTarget = null;
-  if (history?.epName) {
-    for (let i = 0; i < movieServers.length; i++) {
-      const eps = movieServers[i]?.server_data || movieServers[i]?.items || [];
-      const found = eps.find((e) => e.name === history.epName);
-      if (found) { resumeTarget = { ep: found, serverIndex: i }; break; }
-    }
-  }
+  // Tập đang xem dở: ưu tiên đúng bản đã xem (history.version) có tập đó, rồi bản đang chọn, rồi bản đầu tiên.
+  // Không bản nào còn tập đó -> nút chính thành "Xem ngay" từ tập 1 (không tua tới giây của tập khác)
+  const pickedResume = history?.epName ? pickResumeTarget(movieServers, history, selectedServerIndex) : null;
+  const resumeTarget = pickedResume?.matched ? pickedResume : null;
 
   const handlePrimary = () => {
     if (resumeTarget) return goToEpisode(resumeTarget.ep, resumeTarget.serverIndex, history.progress || null);
@@ -225,6 +234,18 @@ export default function MovieDetail() {
   return (
     <main className="pb-24">
       <TrailerModal isOpen={isTrailerOpen} onClose={() => setIsTrailerOpen(false)} youtubeKey={trailerKey} />
+      {isDownloadOpen && (
+        <Suspense fallback={null}>
+          <DownloadModal
+            onClose={() => setIsDownloadOpen(false)}
+            slug={id}
+            title={movieDetails.name}
+            image={getFullImageUrl(movieDetails.poster_url || movieDetails.thumb_url)}
+            servers={movieServers}
+            initialServerIndex={srcOf(movieServers[selectedServerIndex]) === "s1" ? selectedServerIndex : null}
+          />
+        </Suspense>
+      )}
 
       {/* Ảnh nền */}
       <div className="relative h-[42vh] min-h-[280px] w-full overflow-hidden md:h-[56vh]">
@@ -311,6 +332,12 @@ export default function MovieDetail() {
                 </span>
                 {noTrailer ? "Chưa có trailer" : "Trailer"}
               </OutlineButton>
+              {canDownload && movieServers.some((sv) => srcOf(sv) === "s1" && (sv.server_data || []).some((e) => e.link_m3u8)) && (
+                <OutlineButton onClick={() => setIsDownloadOpen(true)} title="Tải tập phim về máy để xem khi không có mạng">
+                  <span className="material-symbols-outlined text-[20px]">download</span>
+                  Tải về
+                </OutlineButton>
+              )}
               <OutlineButton
                 onClick={() => (saved ? removeFromWatchlist(id) : addToWatchlist({ slug: id, name: movieDetails.name, thumb_url: getFullImageUrl(movieDetails.thumb_url), year: movieDetails.year }))}
                 aria-pressed={saved}

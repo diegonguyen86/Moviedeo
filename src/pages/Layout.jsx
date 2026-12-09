@@ -10,6 +10,14 @@ export default function Layout() {
   const { user, isApproved, logout, hasPassword } = useAuth();
   const navigate = useNavigate();
 
+  // Còn tập phim đang tải dở (tắt tab giữa chừng) -> tự tải tiếp. Chỉ nạp code tải phim khi thật sự cần.
+  useEffect(() => {
+    if (!user || !isApproved) return;
+    let pending = false;
+    try { pending = localStorage.getItem("dl_pending_v1") === "1"; } catch { /* bỏ qua */ }
+    if (pending) import("../utils/offlineDownloads").then((m) => m.initDownloads()).catch(() => {});
+  }, [user, isApproved]);
+
   // Người dùng mở link đăng nhập TV khi chưa đăng nhập web -> sau khi đăng nhập xong, đưa họ quay lại /tv
   useEffect(() => {
     if (user && isApproved && hasPassword && sessionStorage.getItem("tv_pending_code")) {

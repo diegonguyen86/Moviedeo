@@ -11,29 +11,14 @@ import CommentSection from "../components/CommentSection";
 import { PlayIcon, PauseIcon, Back10Icon, Fwd10Icon, VolumeIcon, EpisodesIcon, SpeedIcon, SubtitlesIcon, FullscreenIcon, ExitFullscreenIcon, NextIcon } from "../components/PlayerIcons";
 import { apiGetRelatedSeasons, apiGetPhimDetail, apiGetPhimTheoTheLoai, apiGetBackupServers, SOURCES, sourceLabel } from "../api/api";
 import { findAdBreaks } from "../utils/adBreaks";
-
-// =====================================================================
-// VỊ TRÍ XEM LƯU TRONG MÁY: lưu kèm thời điểm {t, at} để so với bản trên tài khoản (Firestore).
+// VỊ TRÍ XEM LƯU TRONG MÁY {t, at}: bản nào lưu GẦN ĐÂY HƠN (máy này hay tài khoản) thì dùng bản đó.
 // LỖI CŨ: bản trong máy LUÔN thắng -> xem trên TV tới phút 40, mở PC (từng xem tập đó tới phút 5)
-// thì PC quay về phút 5, rồi còn lưu đè mất vị trí của TV. Giờ bản nào lưu GẦN ĐÂY HƠN thì dùng bản đó.
-// (Bản cũ chỉ là số, không có thời điểm -> coi là cũ hơn bản trên tài khoản.)
-// =====================================================================
-const readLocalProgress = (key) => {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw == null) return null;
-    if (raw.startsWith("{")) {
-      const o = JSON.parse(raw);
-      return { t: Number(o.t) || 0, at: Number(o.at) || 0 };
-    }
-    return { t: parseFloat(raw) || 0, at: 0 };
-  } catch {
-    return null;
-  }
-};
-const writeLocalProgress = (key, t) => {
-  try { localStorage.setItem(key, JSON.stringify({ t: Number(t) || 0, at: Date.now() })); } catch { /* đầy bộ nhớ */ }
-};
+// thì PC quay về phút 5, rồi còn lưu đè mất vị trí của TV. (Xem utils/watchProgress.js)
+import { readLocalProgress, writeLocalProgress, pickResumeTarget } from "../utils/watchProgress";
+import { useAppSettings, SPEED_OPTIONS } from "../hooks/useAppSettings";
+
+// Đẩy tiến độ lên tài khoản mỗi 3 phút khi đang phát (trước đây 15 phút: đổi thiết bị hay mất chỗ đang xem)
+const CLOUD_SAVE_INTERVAL = 3 * 60 * 1000;
 
 const toFullImageUrl = (url) => {
   if (!url) return "";
@@ -55,8 +40,13 @@ function VideoPlayer() {
   const location = useLocation();
   const { id } = useParams(); 
   const { user } = useAuth();
-  
-  const { videoUrl, embedFallback, movieName, epName, allServers, currentServerIndex, posterUrl, cloudProgress, cloudProgressAt } = location.state || {};
+  const [settings] = useAppSettings();
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const { videoUrl, embedFallback, movieName, epName, allServers, currentServerIndex, posterUrl, cloudProgress, cloudProgressAt: stateCloudAt } = location.state || {};
+  // Mở thẳng link /play/... (không có state): lấy lịch sử trên tài khoản -> biết thời điểm tài khoản lưu
+  const [cloudProgressAt, setCloudProgressAt] = useState(stateCloudAt || 0);
 
   const videoRef = useRef(null);
   const playerWrapperRef = useRef(null);
@@ -67,6 +57,8 @@ function VideoPlayer() {
   const failoverRef = useRef(null);
   // Thông báo "Máy chủ 1 lỗi -> đã tự chuyển sang máy chủ 2" (hiện ở thẻ Nguồn phim dưới khung phát)
   const [failoverNote, setFailoverNote] = useState("");
+  // Trình phát phụ (nhúng) luôn phát lại từ đầu -> nhắc chỗ đang xem dở để người xem tự tua tới
+  const [resumeHint, setResumeHint] = useState(null); // { ep, t }
 
   const [activeServerIdx, setActiveServerIdx] = useState(currentServerIndex || 0);
   const [currentVideo, setCurrentVideo] = useState(videoUrl);
@@ -108,7 +100,10 @@ function VideoPlayer() {
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
-  const [playbackRate, setPlaybackRate] = useState(1);
+  // Tốc độ mặc định lấy từ trang Cài đặt
+  const [playbackRate, setPlaybackRate] = useState(() => settings.defaultSpeed || 1);
+  const playbackRateRef = useRef(playbackRate);
+  playbackRateRef.current = playbackRate;
   // Ánh sáng nền theo khung hình (chỉ khi không toàn màn hình). Nhớ lựa chọn trong máy.
   // Chưa chọn bao giờ: máy mạnh -> bật; điện thoại / máy yếu (≤4 nhân CPU hoặc ≤4GB RAM) -> tắt cho mượt.
   const [ambientOn, setAmbientOn] = useState(() => {
@@ -157,6 +152,8 @@ function VideoPlayer() {
   // BỘ ĐẾM THỜI GIAN XEM THỰC TẾ
   const lastPlayTimeRef = useRef(Date.now());
   const unsavedWatchTimeRef = useRef(0);
+  // Lần đẩy tiến độ lên tài khoản gần nhất { slug, ep, t, at } (chống ghi trùng)
+  const lastCloudSaveRef = useRef(null);
 
   useEffect(() => {
     let interval;
@@ -184,23 +181,35 @@ function VideoPlayer() {
     // Tự động khôi phục phim khi người dùng F5 hoặc truy cập trực tiếp link /play/:id
     if (!currentVideo && !currentEmbed && currentSlug) {
       let isMounted = true;
-      apiGetPhimDetail(currentSlug)
-        .then((res) => {
+      // Lịch sử xem trên tài khoản (tối đa chờ 3s, mất mạng thì bỏ qua) -> "xem tiếp" đúng bản + đúng tập
+      const historyPromise = user?.uid
+        ? Promise.race([
+            getDoc(doc(db, "users", user.uid, "watchHistory", currentSlug)).then((s) => (s.exists() ? s.data() : null)).catch(() => null),
+            new Promise((r) => setTimeout(() => r(null), 3000)),
+          ])
+        : Promise.resolve(null);
+      Promise.all([apiGetPhimDetail(currentSlug), historyPromise])
+        .then(([res, history]) => {
           if (!isMounted) return;
           if (res && res.movie) {
             setCurrentMovieName(res.movie.name);
             setCurrentPosterUrl(toFullImageUrl(res.movie.poster_url));
             const servers = res.episodes || [];
             setCurrentAllServers(servers);
-            const eps = servers[0]?.server_data || servers[0]?.items || [];
-            if (eps.length > 0) {
-              const ep = eps[0];
+            const target = pickResumeTarget(servers, history);
+            if (target?.ep) {
+              const ep = target.ep;
               const nVideo = ep.link_m3u8 || ep.m3u8 || "";
               const nEmbed = ep.link_embed || ep.embed || "";
+              // Chỉ tua tới số giây đã lưu khi đúng là tập đó (không bao giờ dùng số giây của tập khác)
+              if (target.matched && history?.progress) {
+                setActiveCloudProgress(history.progress);
+                setCloudProgressAt(history.lastWatched?.toMillis?.() || 0);
+              }
               setCurrentVideo(nVideo);
               setCurrentEmbed(nEmbed);
               setCurrentEpName(ep.name);
-              setActiveServerIdx(0);
+              setActiveServerIdx(target.serverIndex);
               setUseIframe(!nVideo && !!nEmbed);
               return;
             }
@@ -323,6 +332,9 @@ function VideoPlayer() {
 
   const saveToFirebase = async () => {
     if (!user || !currentMovieName || !currentSlug) return;
+    // Trình phát nhúng không cho biết đang xem tới đâu: currentTime lúc này là số giây CŨ của trình phát chính
+    // (thường là tập khác) -> lưu vào sẽ gán nhầm tiến độ cho tập đang chọn
+    if (useIframe) return;
     try {
       const currentProgress = videoRef.current?.currentTime || currentTime;
       // Chưa xem giây nào (vd: vừa mở trang đã thoát, hoặc đang dùng server dự phòng iframe)
@@ -348,11 +360,23 @@ function VideoPlayer() {
         writeLocalProgress(`progress_${currentSlug}_${epToSave}`, progressToSave);
       }
 
+      // Chống ghi trùng (vd: dừng phim rồi thoát trang ngay -> 2 lần lưu cùng một chỗ trong vài giây)
+      const last = lastCloudSaveRef.current;
+      if (last && last.slug === currentSlug && last.ep === epToSave && Date.now() - last.at < 10000 &&
+          Math.abs(last.t - progressToSave) < 3 && unsavedWatchTimeRef.current < 2) return;
+      lastCloudSaveRef.current = { slug: currentSlug, ep: epToSave, t: progressToSave, at: Date.now() };
+
       const historyRef = doc(db, "users", user.uid, "watchHistory", currentSlug);
+      // merge: KHÔNG xoá các trường do app điện thoại / TV ghi thêm (duration, version, epIndex...)
+      // duration: để thẻ "Xem tiếp" ở app vẽ được thanh tiến độ (chỉ khi vẫn là tập đang xem)
+      // version: bản đang xem (tên server của KKPhim) -> "Xem tiếp" ở app mở đúng Vietsub / Lồng tiếng
+      const curServer = serverList[activeServerIdx];
       await setDoc(historyRef, {
         slug: currentSlug, movieId: currentSlug, title: currentMovieName, epName: epToSave,
-        image: currentPosterUrl, progress: progressToSave, lastWatched: serverTimestamp() 
-      });
+        image: currentPosterUrl, progress: progressToSave, lastWatched: serverTimestamp(),
+        ...(epToSave === currentEpName && duration > 0 ? { duration: Math.floor(duration) } : null),
+        ...(curServer && srcOf(curServer) === "s1" && curServer.server_name ? { version: curServer.server_name } : null),
+      }, { merge: true });
 
       // Lưu thời gian xem thực tế vào global
       const secondsToSave = Math.floor(unsavedWatchTimeRef.current);
@@ -397,17 +421,24 @@ function VideoPlayer() {
     };
   }, []);
 
-  // AUTO-SAVE TIẾT KIỆM QUOTA FIREBASE:
+  // ĐẨY TIẾN ĐỘ LÊN TÀI KHOẢN:
   // Tiến trình chi tiết đã được lưu liên tục mỗi giây vào localStorage của máy.
-  // Lên Firebase chỉ đẩy định kỳ mỗi 15 phút (hoặc khi thoát/đổi tập/ẩn tab/hết phim) để tránh hao quota 20k writes/ngày của gói Free.
+  // Lên Firebase: mỗi 3 phút khi đang phát + khi dừng / đổi tập / ẩn tab / đóng trang / hết phim
+  // (1 người xem 2 tiếng ≈ 40 lượt ghi, vẫn rất xa hạn 20k lượt ghi/ngày của gói Free).
   useEffect(() => {
     if (!isPlaying) return;
-    const FIFTEEN_MINUTES = 15 * 60 * 1000;
     const interval = setInterval(() => {
       saveProgressRef.current();
-    }, FIFTEEN_MINUTES);
+    }, CLOUD_SAVE_INTERVAL);
     return () => clearInterval(interval);
   }, [isPlaying]);
+
+  // Đóng tab / tải lại trang: cố lưu lần cuối (trình duyệt có thể không đợi kịp -> bản trong máy vẫn còn)
+  useEffect(() => {
+    const onPageHide = () => saveProgressRef.current();
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -677,6 +708,8 @@ function VideoPlayer() {
   const checkAdSkip = (current) => {
     const video = videoRef.current;
     if (!video) return false;
+    // Tắt "Tự bỏ quảng cáo" trong Cài đặt -> vẫn đánh dấu vạch vàng nhưng không tự nhảy
+    if (!settingsRef.current.autoSkipAds) return false;
     const b = adBreaksRef.current.find((ad) => current >= ad.start - 0.5 && current < ad.end);
     if (!b) return false;
     video.currentTime = b.end + 0.3;
@@ -984,7 +1017,7 @@ function VideoPlayer() {
     else if (key === 'n' && nextEpisode) handleSwitchEpisode(nextEpisode);
     else if (/^[0-9]$/.test(e.key) && video && duration > 0) video.currentTime = (duration * Number(e.key)) / 10;
     else if (e.key === '>' || e.key === '<') {
-      const rates = [0.5, 1, 1.25, 1.5, 2];
+      const rates = SPEED_OPTIONS;
       const i = rates.indexOf(playbackRate);
       const next = rates[Math.max(0, Math.min(rates.length - 1, (i === -1 ? 1 : i) + (e.key === '>' ? 1 : -1)))];
       setPlaybackRate(next);
@@ -1013,6 +1046,7 @@ function VideoPlayer() {
     setCurrentVideo(newVideo); 
     setCurrentEmbed(newEmbed);
     setCurrentEpName(ep.name);
+    if (ep.name !== currentEpName) setResumeHint(null);
     
     // Nếu không có m3u8 nhưng có embed thì tự động chuyển sang dùng Iframe
     setUseIframe(!newVideo && !!newEmbed);
@@ -1071,6 +1105,14 @@ function VideoPlayer() {
     return true;
   };
 
+  // Rời trình phát chính (đổi máy chủ / trình phát): lưu tiến độ và nhớ giây đang xem để nhắc ở trình phát phụ
+  const leaveMainPlayer = () => {
+    if (useIframe) return;
+    saveToFirebase();
+    const t = videoRef.current?.currentTime || currentTime;
+    setResumeHint(t > 30 ? { ep: currentEpName, t } : null);
+  };
+
   // Link máy chủ 1 hỏng hẳn -> tự sang máy chủ dự phòng (chỉ nguồn có đúng tập đang xem)
   failoverRef.current = () => {
     if (currentSource !== "s1") return false; // đang ở nguồn dự phòng rồi
@@ -1078,6 +1120,7 @@ function VideoPlayer() {
       const ok = serverList.some((sv) => srcOf(sv) === src &&
         (sv.server_data || []).some((e) => e.name === currentEpName));
       if (ok && switchSource(src)) {
+        leaveMainPlayer();
         setFailoverNote(`${sourceLabel("s1")} không phát được tập này nên đã tự chuyển sang ${sourceLabel(src)}.`);
         return true;
       }
@@ -1145,6 +1188,39 @@ function VideoPlayer() {
           {currentEpName && <p className="text-sm text-white/60">{renderEpisodeName(currentEpName)}</p>}
         </div>
 
+        {/* Trình phát phụ (nhúng) không có thanh điều khiển của web -> đưa nút đổi máy chủ + chọn tập lên đây,
+            khỏi phải cuộn xuống mới đổi lại được */}
+        {useIframe && (
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {availableSources.length > 1 && (
+              <div className="flex gap-0.5 rounded-full bg-white/10 p-0.5" role="tablist" aria-label="Máy chủ">
+                {availableSources.map((src) => (
+                  <button
+                    key={src.id}
+                    role="tab"
+                    aria-selected={currentSource === src.id}
+                    onClick={() => switchSource(src.id)}
+                    className={`h-9 whitespace-nowrap rounded-full px-3 text-sm transition-colors ${currentSource === src.id ? "bg-white/15 font-medium text-white" : "text-white/65 hover:text-white"}`}
+                  >
+                    <span className="sm:hidden">MC {src.id.slice(1)}</span>
+                    <span className="hidden sm:inline">{src.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {currentEpisodes.length > 1 && (
+              <button
+                onClick={() => document.getElementById("player-control-center")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                className="flex h-10 items-center gap-1.5 rounded-full bg-white/10 px-3 text-sm text-white transition-colors hover:bg-white/20"
+                title="Chọn tập"
+              >
+                <EpisodesIcon className="text-[20px]" />
+                <span className="hidden sm:inline">Chọn tập</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Bật/tắt ánh sáng nền (máy yếu tắt cho mượt). Ẩn khi phát qua iframe vì không áp dụng được */}
         {!useIframe && (
           <button
@@ -1198,7 +1274,18 @@ function VideoPlayer() {
         >
           {/* no-referrer: không cho trình nhúng biết địa chỉ web mình */}
           {useIframe ? (
-            <iframe src={currentEmbed?.replace("http://", "https://")} className="absolute inset-0 w-full h-full" frameBorder="0" allowFullScreen allow="autoplay; fullscreen; picture-in-picture" referrerPolicy="no-referrer" />
+            <>
+              <iframe src={currentEmbed?.replace("http://", "https://")} className="absolute inset-0 w-full h-full" frameBorder="0" allowFullScreen allow="autoplay; fullscreen; picture-in-picture" referrerPolicy="no-referrer" />
+              {resumeHint?.ep === currentEpName && (
+                <div className="animate-fade-in absolute left-1/2 top-3 z-10 flex max-w-[92%] -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-black/85 py-1.5 pl-4 pr-1.5 text-xs text-white md:text-sm">
+                  <span className="material-symbols-outlined text-[18px] text-amber-300">history</span>
+                  <span>Trình phát này phát lại từ đầu. Bạn đang xem tới <b className="tabular-nums">{formatTime(resumeHint.t)}</b>, tua tới đó nhé.</span>
+                  <button onClick={() => setResumeHint(null)} className="flex size-7 shrink-0 items-center justify-center rounded-full text-white/70 hover:bg-white/15 hover:text-white" aria-label="Đóng">
+                    <span className="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <>
               {/* Ánh sáng mờ lấp các dải sọc đen (nằm sau <video>) */}
@@ -1216,10 +1303,20 @@ function VideoPlayer() {
                 className="relative w-full h-full object-contain cursor-pointer"
                 onClick={handlePlayerTap}
                 onTimeUpdate={handleTimeUpdate}
-                onLoadedMetadata={(e) => { setDuration(e.currentTarget.duration); readNatAspect(e.currentTarget); }}
+                onLoadedMetadata={(e) => {
+                  setDuration(e.currentTarget.duration);
+                  readNatAspect(e.currentTarget);
+                  // Nạp nguồn mới làm trình duyệt đặt lại tốc độ -> giữ tốc độ đang chọn
+                  e.currentTarget.defaultPlaybackRate = playbackRateRef.current;
+                  e.currentTarget.playbackRate = playbackRateRef.current;
+                }}
                 onResize={(e) => readNatAspect(e.currentTarget)}
                 onPlay={() => { setIsPlaying(true); setIsBuffering(false); }}
-                onPause={() => setIsPlaying(false)}
+                onPause={(e) => {
+                  setIsPlaying(false);
+                  // Dừng phim -> đẩy tiến độ lên tài khoản (bỏ qua lúc hết phim: onEnded tự lưu)
+                  if (!e.currentTarget.ended) saveProgressRef.current();
+                }}
                 onWaiting={() => setIsBuffering(true)}
                 onPlaying={() => { setIsBuffering(false); setIsPlaying(true); }}
                 onCanPlay={() => setIsBuffering(false)}
@@ -1228,7 +1325,10 @@ function VideoPlayer() {
                 onEnded={() => {
                   setIsPlaying(false);
                   saveToFirebase();
-                  if (nextEpisode) {
+                  // Tắt "Tự chuyển tập" trong Cài đặt -> dừng ở cuối tập, chỉ hiện nút điều khiển
+                  if (nextEpisode && !settingsRef.current.autoNext) {
+                    setShowControls(true);
+                  } else if (nextEpisode) {
                     setIsAutoNexting(true);
                     setAutoNextCounter(5);
                     setShowControls(true);
@@ -1598,7 +1698,7 @@ function VideoPlayer() {
                       {showSettings && (
                         <div className={MENU}>
                           <span className="px-3 pb-1.5 pt-1 text-xs text-white/50">Tốc độ</span>
-                          {[0.5, 1, 1.25, 1.5, 2].map((rate) => (
+                          {SPEED_OPTIONS.map((rate) => (
                             <button
                               key={rate}
                               onClick={(e) => { e.stopPropagation(); changeSpeed(rate); }}
@@ -1680,6 +1780,18 @@ function VideoPlayer() {
                   Tập tiếp theo
                 </button>
               )}
+
+              {/* NÚT BỎ QUA MỞ ĐẦU (+85s): phim dài hơn 10 phút, từ giây 5 tới phút 5. Tắt được trong Cài đặt */}
+              {settings.showSkipIntro && !isAutoNexting && !showRecommendations && duration > 600 && currentTime >= 5 && currentTime <= 300 && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); handleSkip(85); handleUserActivity(); }}
+                  className="absolute bottom-20 right-3 z-40 flex h-10 items-center gap-1.5 rounded-full border border-white/25 bg-black/70 px-4 text-sm font-semibold text-white backdrop-blur-md transition-[background-color,transform] hover:scale-105 hover:bg-black/85 md:bottom-24 md:right-6"
+                  title="Tua tới 85 giây"
+                >
+                  Bỏ qua mở đầu
+                  <span className="material-symbols-outlined text-[18px]">fast_forward</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -1692,7 +1804,7 @@ function VideoPlayer() {
             - Trình phát chính: trình phát của web (m3u8): tự bỏ quảng cáo, nhớ chỗ đang xem, ánh sáng nền, phím tắt
             - Trình phát phụ: trình phát nhúng của máy chủ (embed): dùng khi trình phát chính không chạy
             Máy chủ 2, 3 chỉ có trình phát phụ. */}
-        <div className="relative z-10 mt-4 rounded-2xl border border-line bg-card/80 p-4 md:mt-6">
+        <div id="player-control-center" className="relative z-10 mt-4 rounded-2xl border border-line bg-card/80 p-4 md:mt-6">
           <div className="flex items-start gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-cat-2/15 text-cat-2" aria-hidden="true">
               <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>dns</span>
@@ -1723,10 +1835,48 @@ function VideoPlayer() {
                       key={src.id}
                       role="tab"
                       aria-selected={currentSource === src.id}
-                      onClick={() => { if (!useIframe) saveToFirebase(); switchSource(src.id); }}
+                      onClick={() => { if (src.id !== currentSource) leaveMainPlayer(); switchSource(src.id); }}
                       className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-3.5 text-sm transition-colors ${currentSource === src.id ? "bg-white/10 font-medium text-white" : "text-white/65 hover:text-white"}`}
                     >
                       {src.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {/* Trình phát phụ không có nút phiên bản / danh sách tập trong khung phim -> chọn ở đây */}
+            {useIframe && versionsOfCurrent.length > 1 && (
+              <>
+                <span className="text-xs text-white/50">Phiên bản</span>
+                <div className="scrollbar-clean flex max-w-full gap-1 justify-self-start overflow-x-auto rounded-xl bg-white/[0.04] p-1" role="tablist" aria-label="Phiên bản">
+                  {versionsOfCurrent.map(({ sv, idx }) => (
+                    <button
+                      key={idx}
+                      role="tab"
+                      aria-selected={activeServerIdx === idx}
+                      onClick={() => handleSwitchLanguage(idx)}
+                      className={`h-9 shrink-0 whitespace-nowrap rounded-lg px-3.5 text-sm transition-colors ${activeServerIdx === idx ? "bg-white/10 font-medium text-white" : "text-white/65 hover:text-white"}`}
+                    >
+                      {sv.version || sv.server_name}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {useIframe && currentEpisodes.length > 1 && (
+              <>
+                <span className="self-start pt-2.5 text-xs text-white/50">Tập</span>
+                <div className="scrollbar-clean flex max-h-32 max-w-full flex-wrap gap-1 overflow-y-auto rounded-xl bg-white/[0.04] p-1">
+                  {currentEpisodes.map((ep) => (
+                    <button
+                      key={ep.slug || ep.name}
+                      onClick={() => handleSwitchEpisode(ep)}
+                      aria-current={ep.name === currentEpName ? "true" : undefined}
+                      className={`h-9 min-w-[3.25rem] shrink-0 whitespace-nowrap rounded-lg px-3 text-sm tabular-nums transition-colors ${ep.name === currentEpName ? "bg-brand font-medium text-white" : "text-white/70 hover:bg-white/10 hover:text-white"}`}
+                    >
+                      {String(ep.name).replace(/tập/gi, "").replace(/:/g, "").trim() || ep.name}
                     </button>
                   ))}
                 </div>
@@ -1747,7 +1897,7 @@ function VideoPlayer() {
                   title={mode.available ? undefined : "Máy chủ này không có trình phát này"}
                   onClick={() => {
                     if (mode.active || !mode.available) return;
-                    if (!useIframe) saveToFirebase();
+                    leaveMainPlayer();
                     setFailoverNote("");
                     setUseIframe(mode.id === "embed");
                   }}

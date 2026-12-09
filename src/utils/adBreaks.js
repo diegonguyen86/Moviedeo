@@ -82,6 +82,29 @@ export function pickAdBreaks({ blocks, total }) {
     .map(b => ({ start: b.start, end: b.start + b.duration }));
 }
 
+/**
+ * Đánh dấu TỪNG ĐOẠN (segment) của playlist có phải quảng cáo không (dùng khi tải phim về máy:
+ * bỏ hẳn các đoạn quảng cáo, khỏi tốn dung lượng). Trả về mảng boolean theo thứ tự đoạn.
+ */
+export function adSegmentFlags(text) {
+  const breaks = pickAdBreaks(parseBlocks(text));
+  const flags = [];
+  let t = 0;
+  let pending = 0;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF:')) pending = parseFloat(line.slice(8)) || 0;
+    else if (!line.startsWith('#')) {
+      const mid = t + pending / 2;
+      flags.push(breaks.some((b) => mid >= b.start && mid < b.end));
+      t += pending;
+      pending = 0;
+    }
+  }
+  return flags;
+}
+
 /** Đọc m3u8 (kể cả master playlist) và trả về danh sách quảng cáo. Lỗi -> []. */
 export function findAdBreaks(rawUrl) {
   if (!rawUrl || !/\.m3u8(\?|$)/i.test(rawUrl)) return Promise.resolve([]);

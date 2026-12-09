@@ -79,6 +79,18 @@ export default function UserProfile() {
         </button>
       </section>
 
+      {/* Lối tắt: cài đặt trình phát + phim đã tải về máy */}
+      <nav className="relative mt-6 flex flex-wrap gap-2" aria-label="Lối tắt">
+        <Link to="/cai-dat" className="flex h-10 items-center gap-2 rounded-xl border border-line-strong px-3.5 text-sm font-medium text-fg transition-colors hover:bg-white/5">
+          <span className="material-symbols-outlined text-[20px]">settings</span>
+          Cài đặt
+        </Link>
+        <Link to="/phim-da-tai" className="flex h-10 items-center gap-2 rounded-xl border border-line-strong px-3.5 text-sm font-medium text-fg transition-colors hover:bg-white/5">
+          <span className="material-symbols-outlined text-[20px]">download_for_offline</span>
+          Phim đã tải
+        </Link>
+      </nav>
+
       {/* Số liệu */}
       <section className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div className="rounded-2xl border border-line bg-card p-5">

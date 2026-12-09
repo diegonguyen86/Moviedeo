@@ -118,6 +118,8 @@ function Home() {
             year: data.epName || data.year || "2024",
             isHistory: true, 
             rawEpName: data.epName,
+            version: data.version || "",
+            duration: data.duration || 0,
             progress: data.progress,
             lastWatchedAt: data.lastWatched?.toMillis?.() || 0
           };

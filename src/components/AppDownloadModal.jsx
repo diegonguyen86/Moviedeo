@@ -13,7 +13,7 @@ const TV_DOWNLOADER_CODE = "1115404";
 
 const PLATFORMS = [
   { key: "android", name: "Điện thoại Android", note: "Tệp APK", icon: ANDROID_ICON },
-  { key: "ios", name: "iPhone / iPad", note: "Tệp IPA, cài bằng Sideloadly", icon: APPLE_ICON },
+  { key: "ios", name: "iPhone / iPad", note: "Cài bằng SideStore, tự gia hạn", icon: APPLE_ICON },
   { key: "tv", name: "Smart TV Android", note: "Cài bằng app Downloader", icon: <span className="material-symbols-outlined text-[20px]">tv</span> },
 ];
 
@@ -75,26 +75,71 @@ function Guide({ platform }) {
       </ol>
     );
   }
-  // iOS: Sideloadly (miễn phí, Windows + Mac, dùng Apple ID thường)
+  // iOS: SideStore — cài 1 lần bằng máy tính, sau đó TỰ GIA HẠN 7 ngày ngay trên iPhone
+  // và tự báo bản mới qua nguồn app /api/altsource.
+  return <IosGuide />;
+}
+
+const LINK = "font-medium text-fg underline underline-offset-2";
+
+function IosGuide() {
+  const sourceUrl = `${window.location.origin}/api/altsource`;
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(sourceUrl).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  };
   return (
     <div className="space-y-3">
       <p className="text-[13px] leading-relaxed text-fg-3">
-        App không có trên App Store nên cài qua máy tính bằng <B>Sideloadly</B> (miễn phí). Cần: máy tính Windows/Mac, cáp nối iPhone, một Apple ID.
+        App không có trên App Store nên cài qua <B>SideStore</B> (miễn phí). Chỉ cần máy tính + cáp <B>một lần đầu</B>; sau đó SideStore
+        tự gia hạn và tự báo bản mới ngay trên iPhone.
       </p>
+
+      <p className="text-xs font-semibold uppercase tracking-wide text-fg-3">Lần đầu (khoảng 10 phút)</p>
       <ol className="space-y-2.5">
-        <Step n={1}>Bấm <B>Tải</B> ở trên <B>trên máy tính</B> để lấy tệp <B>.ipa</B>.</Step>
-        <Step n={2}>
-          Cài Sideloadly từ trang chính thức{" "}
-          <a href="https://sideloadly.io" target="_blank" rel="noopener noreferrer" className="font-medium text-fg underline underline-offset-2">sideloadly.io</a>.
-          Trên Windows cần cài thêm <B>iTunes</B> và <B>iCloud</B> bản tải từ web Apple (không dùng bản Microsoft Store).
+        <Step n={1}>
+          Trên iPhone, cài app{" "}
+          <a href="https://apps.apple.com/app/id6755608044" target="_blank" rel="noopener noreferrer" className={LINK}>LocalDevVPN</a>{" "}
+          từ App Store (miễn phí).
         </Step>
-        <Step n={3}>Cắm iPhone vào máy tính, mở khoá máy và chọn <B>Tin cậy</B> máy tính này.</Step>
-        <Step n={4}>Mở Sideloadly, kéo tệp .ipa vào ô bên trái, nhập <B>Apple ID</B> của bạn, bấm <B>Start</B> (nhập mật khẩu Apple ID khi được hỏi).</Step>
-        <Step n={5}>Trên iPhone: <B>Cài đặt → Cài đặt chung → Quản lý VPN & thiết bị</B> → chọn Apple ID của bạn → <B>Tin cậy</B>.</Step>
-        <Step n={6}>iOS 16 trở lên: <B>Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển</B> → bật, máy khởi động lại rồi xác nhận <B>Bật</B>.</Step>
+        <Step n={2}>
+          Trên máy tính Windows/Mac: cài <B>iTunes</B> (Windows), rồi tải <B>iloader</B> theo{" "}
+          <a href="https://docs.sidestore.io/docs/installation/prerequisites" target="_blank" rel="noopener noreferrer" className={LINK}>hướng dẫn của SideStore</a>.
+        </Step>
+        <Step n={3}>Cắm iPhone vào máy tính, mở khoá máy, chọn <B>Tin cậy</B>.</Step>
+        <Step n={4}>Mở iloader, đăng nhập <B>Apple ID</B> của bạn, chọn iPhone, bấm <B>Install SideStore (Stable)</B>.</Step>
+        <Step n={5}>Trên iPhone: <B>Cài đặt → Cài đặt chung → Quản lý VPN & thiết bị</B> → chọn Apple ID → <B>Tin cậy</B>.</Step>
+        <Step n={6}>iOS 16 trở lên: <B>Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển</B> → bật (máy khởi động lại, chọn <B>Bật</B>).</Step>
+        <Step n={7}>Mở <B>LocalDevVPN</B> → bấm kết nối. Mở <B>SideStore</B> → đăng nhập Apple ID. Từ đây có thể rút cáp.</Step>
       </ol>
-      <p className="rounded-lg bg-amber-400/10 px-3 py-2 text-[12px] leading-relaxed text-amber-200/90">
-        Apple ID miễn phí chỉ cho app chạy <B>7 ngày</B>. Hết hạn thì cắm máy và bấm Start lại trong Sideloadly (dữ liệu vẫn giữ nguyên).
+
+      <p className="text-xs font-semibold uppercase tracking-wide text-fg-3">Cài Phim Hay Quá Trời</p>
+      <ol className="space-y-2.5">
+        <Step n={8}>
+          Mở trang này trên iPhone và bấm nút dưới (hoặc chép link, vào SideStore → <B>Sources</B> → <B>+</B> → dán):
+          <div className="mt-2 flex flex-wrap gap-2">
+            <a href={`sidestore://source?url=${encodeURIComponent(sourceUrl)}`} className="btn-primary flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold">
+              <span className="material-symbols-outlined text-[18px]">add_circle</span>
+              Thêm vào SideStore
+            </a>
+            <button onClick={copy} className="flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm text-fg-2 transition-colors hover:bg-white/5 hover:text-fg">
+              <span className="material-symbols-outlined text-[18px]">{copied ? "check" : "content_copy"}</span>
+              {copied ? "Đã chép" : "Chép link nguồn"}
+            </button>
+          </div>
+        </Step>
+        <Step n={9}>Trong SideStore vào <B>Browse</B> → <B>Phim Hay Quá Trời</B> → <B>Free</B> để cài (nhớ bật LocalDevVPN).</Step>
+      </ol>
+
+      <div className="space-y-1.5 rounded-lg bg-emerald-400/10 px-3 py-2 text-[12px] leading-relaxed text-emerald-100/90">
+        <p><B>Tự gia hạn:</B> SideStore tự làm mới app trước hạn 7 ngày khi iPhone có Wi‑Fi và LocalDevVPN đang bật. Thỉnh thoảng mở SideStore một lần cho chắc.</p>
+        <p><B>Bản mới:</B> hiện ở mục <B>Updates</B> của SideStore, bấm cập nhật là xong (dữ liệu giữ nguyên).</p>
+      </div>
+      <p className="text-[12px] leading-relaxed text-fg-3">
+        Apple ID miễn phí chỉ chạy tối đa 3 app tự cài cùng lúc (tính cả SideStore). Nút "Thêm vào SideStore" chỉ chạy khi đã cài SideStore.
       </p>
     </div>
   );

@@ -97,6 +97,17 @@ export default function Header() {
           </button>
 
           {user && (
+            <Link
+              to="/cai-dat"
+              className="hidden size-10 items-center justify-center rounded-lg text-fg-2 transition-colors hover:bg-white/5 hover:text-fg md:flex"
+              aria-label="Cài đặt"
+              title="Cài đặt"
+            >
+              <span className="material-symbols-outlined text-[22px]">settings</span>
+            </Link>
+          )}
+
+          {user && (
             // Avatar có viền theo màu hạng + huy hiệu hạng ở góc (hạng tính theo giờ xem, xem trang Hồ sơ)
             <Link
               to="/profile"
@@ -152,6 +163,19 @@ export default function Header() {
                 </Link>
               );
             })}
+            {user && (
+              <>
+                <div className="my-1 h-px bg-line" />
+                <Link to="/phim-da-tai" className="flex h-11 items-center gap-2.5 rounded-lg px-3 text-[15px] text-fg-2 transition-colors hover:bg-white/5 hover:text-fg">
+                  <span className="material-symbols-outlined text-[20px]">download_for_offline</span>
+                  Phim đã tải
+                </Link>
+                <Link to="/cai-dat" className="flex h-11 items-center gap-2.5 rounded-lg px-3 text-[15px] text-fg-2 transition-colors hover:bg-white/5 hover:text-fg">
+                  <span className="material-symbols-outlined text-[20px]">settings</span>
+                  Cài đặt
+                </Link>
+              </>
+            )}
           </div>
           <button
             onClick={() => { setIsMobileMenuOpen(false); setIsDownloadModalOpen(true); }}
