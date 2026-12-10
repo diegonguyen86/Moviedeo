@@ -16,6 +16,7 @@ import { findAdBreaks } from "../utils/adBreaks";
 // thì PC quay về phút 5, rồi còn lưu đè mất vị trí của TV. (Xem utils/watchProgress.js)
 import { readLocalProgress, writeLocalProgress, pickResumeTarget } from "../utils/watchProgress";
 import { useAppSettings, SPEED_OPTIONS } from "../hooks/useAppSettings";
+import { useSkipIntro } from "../hooks/useSkipIntro";
 
 // Đẩy tiến độ lên tài khoản mỗi 3 phút khi đang phát (trước đây 15 phút: đổi thiết bị hay mất chỗ đang xem)
 const CLOUD_SAVE_INTERVAL = 3 * 60 * 1000;
@@ -94,6 +95,8 @@ function VideoPlayer() {
   const [seekTime, setSeekTime] = useState(0);
   const lastSavedTimeRef = useRef(0);
   const [duration, setDuration] = useState(0);
+  // Nút "Bỏ qua mở đầu": hiện ~12 giây, bấm là ẩn hẳn cho tới tập sau (xem hooks/useSkipIntro.js)
+  const [showSkipIntro, dismissSkipIntro] = useSkipIntro(`${currentSlug}|${currentEpName}`, currentTime, duration, settings.showSkipIntro && !useIframe);
   // Tỉ lệ thật của file video (chỉ để biết khung 16:9 có dư sọc hay không, KHÔNG đổi kích thước khung)
   const [videoNatAspect, setVideoNatAspect] = useState(16 / 9);
   const readNatAspect = (v) => {
@@ -1795,10 +1798,10 @@ function VideoPlayer() {
                 </button>
               )}
 
-              {/* NÚT BỎ QUA MỞ ĐẦU (+85s): phim dài hơn 10 phút, từ giây 5 tới phút 5. Tắt được trong Cài đặt */}
-              {settings.showSkipIntro && !isAutoNexting && !showRecommendations && duration > 600 && currentTime >= 5 && currentTime <= 300 && (
+              {/* NÚT BỎ QUA MỞ ĐẦU (+85s): tập dài hơn 10 phút, 5 phút đầu, hiện ~12 giây. Tắt được trong Cài đặt */}
+              {showSkipIntro && !isAutoNexting && !showRecommendations && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); handleSkip(85); handleUserActivity(); }}
+                  onClick={(e) => { e.stopPropagation(); dismissSkipIntro(); handleSkip(85); handleUserActivity(); }}
                   className="absolute bottom-20 right-3 z-40 flex h-10 items-center gap-1.5 rounded-full border border-white/25 bg-black/70 px-4 text-sm font-semibold text-white backdrop-blur-md transition-[background-color,transform] hover:scale-105 hover:bg-black/85 md:bottom-24 md:right-6"
                   title="Tua tới 85 giây"
                 >

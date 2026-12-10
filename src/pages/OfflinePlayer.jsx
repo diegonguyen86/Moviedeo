@@ -5,6 +5,7 @@ import { doc, setDoc, serverTimestamp, increment } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { useAuth } from "../context/AuthContext";
 import { useAppSettings } from "../hooks/useAppSettings";
+import { useSkipIntro } from "../hooks/useSkipIntro";
 import { readLocalProgress, writeLocalProgress, progressKey } from "../utils/watchProgress";
 import { openOfflinePlayback, initDownloads, useDownloads } from "../utils/offlineDownloads";
 import LoadingLogo from "../components/LoadingLogo";
@@ -36,6 +37,7 @@ function OfflinePlayer() {
   const [error, setError] = useState("");
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [showSkipIntro, dismissSkipIntro] = useSkipIntro(`${slug}|${epId}`, time, duration, settings.showSkipIntro);
   const [nextCountdown, setNextCountdown] = useState(null);
   const metaRef = useRef(null);
   const watchSecondsRef = useRef(0);
@@ -172,7 +174,6 @@ function OfflinePlayer() {
     }
   };
 
-  const showSkipIntro = settings.showSkipIntro && duration > 600 && time >= 5 && time <= 300;
 
   return (
     <main className="min-h-[100dvh] bg-canvas px-2 pb-10 pt-3 text-white md:px-4 md:pt-4">
@@ -217,7 +218,7 @@ function OfflinePlayer() {
           )}
           {showSkipIntro && (
             <button
-              onClick={() => { if (videoRef.current) videoRef.current.currentTime += 85; }}
+              onClick={() => { dismissSkipIntro(); if (videoRef.current) videoRef.current.currentTime += 85; }}
               className="absolute bottom-16 right-3 z-10 flex h-10 items-center gap-1.5 rounded-full border border-white/25 bg-black/70 px-4 text-sm font-semibold text-white backdrop-blur-md hover:bg-black/85 md:right-6"
             >
               Bỏ qua mở đầu
