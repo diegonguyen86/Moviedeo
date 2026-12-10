@@ -44,7 +44,12 @@ function VideoPlayer() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  const { videoUrl, embedFallback, movieName, epName, allServers, currentServerIndex, posterUrl, cloudProgress, cloudProgressAt: stateCloudAt } = location.state || {};
+  // LỖI CŨ: tab trang phát để mở nhiều ngày (vd. đang ở Tập 5) được trình duyệt khôi phục / tải lại -> tự phát lại
+  // Tập 5 theo dữ liệu cũ của tab rồi lưu lên tài khoản, ĐÈ MẤT chỗ đã xem tới Tập 7-8 ở nơi khác.
+  // Giờ: mở do khôi phục / tải lại thì bỏ dữ liệu cũ của tab, lấy tập + giây mới nhất từ tài khoản (như mở thẳng link).
+  const [restoredLoad] = useState(() => window.__phqRestoredPlay === true);
+  useEffect(() => { window.__phqRestoredPlay = false; }, []); // chỉ áp dụng cho lần mở đầu tiên
+  const { videoUrl, embedFallback, movieName, epName, allServers, currentServerIndex, posterUrl, cloudProgress, cloudProgressAt: stateCloudAt } = (restoredLoad ? null : location.state) || {};
   // Mở thẳng link /play/... (không có state): lấy lịch sử trên tài khoản -> biết thời điểm tài khoản lưu
   const [cloudProgressAt, setCloudProgressAt] = useState(stateCloudAt || 0);
 
@@ -154,6 +159,10 @@ function VideoPlayer() {
   const unsavedWatchTimeRef = useRef(0);
   // Lần đẩy tiến độ lên tài khoản gần nhất { slug, ep, t, at } (chống ghi trùng)
   const lastCloudSaveRef = useRef(null);
+  // Số giây THẬT SỰ phát kể từ lần đẩy lên tài khoản gần nhất.
+  // = 0 nghĩa là tab này không xem thêm gì (vd. tab cũ để quên đang dừng ở Tập 2) -> KHÔNG được đẩy lên,
+  // nếu không sẽ đè mất chỗ đã xem tiếp trên TV / điện thoại / tab khác (lỗi "Xem tiếp" lùi về tập cũ).
+  const playedSinceCloudRef = useRef(0);
 
   useEffect(() => {
     let interval;
@@ -164,6 +173,7 @@ function VideoPlayer() {
       interval = setInterval(() => {
         const now = Date.now();
         unsavedWatchTimeRef.current += (now - lastPlayTimeRef.current) / 1000;
+        playedSinceCloudRef.current += (now - lastPlayTimeRef.current) / 1000;
         lastPlayTimeRef.current = now;
       }, 1000);
     }
@@ -359,6 +369,10 @@ function VideoPlayer() {
       if (progressToSave >= 0) {
         writeLocalProgress(`progress_${currentSlug}_${epToSave}`, progressToSave);
       }
+
+      // Tab này không phát thêm giây nào kể từ lần đẩy trước -> chỉ giữ bản trong máy, không đè tài khoản
+      if (playedSinceCloudRef.current < 1) return;
+      playedSinceCloudRef.current = 0;
 
       // Chống ghi trùng (vd: dừng phim rồi thoát trang ngay -> 2 lần lưu cùng một chỗ trong vài giây)
       const last = lastCloudSaveRef.current;

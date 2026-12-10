@@ -97,6 +97,37 @@ function Home() {
     try { return historyCacheKey ? JSON.parse(localStorage.getItem(historyCacheKey) || "[]") : []; } catch { return []; }
   });
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  // historyFresh: đã nhận dữ liệu THẬT từ máy chủ. Chưa có -> danh sách đang thấy là bản cũ lưu trong máy.
+  const [historyFresh, setHistoryFresh] = useState(false);
+  const [historyStale, setHistoryStale] = useState(false); // quá lâu chưa lấy được bản mới -> báo cho người xem
+  const [historyRetry, setHistoryRetry] = useState(0);     // tăng lên = đăng ký lấy lại từ đầu
+
+  // LỖI CŨ: lấy từ máy chủ thất bại (mạng chập chờn, máy vừa ngủ dậy, tab để lâu) thì trang giữ nguyên
+  // danh sách cũ trong máy mà không báo gì -> "Xem tiếp" hiện tập của cả tuần trước.
+  // Giờ: tự thử lại; quay lại tab / có mạng lại thì lấy lại ngay; quá 8 giây chưa có bản mới thì báo.
+  useEffect(() => {
+    if (!user || !isApproved || historyFresh) return undefined;
+    const t = setTimeout(() => setHistoryStale(true), 8000);
+    const again = () => { if (document.visibilityState === "visible") setHistoryRetry((n) => n + 1); };
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("online", again);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("online", again);
+    };
+  }, [user, isApproved, historyFresh]);
+
+  // Tab để mở lâu rồi quay lại: lấy lại cho chắc (kết nối thời gian thực có thể đã chết khi máy ngủ)
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) { setHistoryFresh(false); setHistoryRetry((n) => n + 1); }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
 
   // Lấy lịch sử xem phim từ Firebase (Real-time)
   useEffect(() => {
@@ -107,7 +138,10 @@ function Home() {
         limit(10)
       );
 
-      const unsubscribe = onSnapshot(q, (snapshot) => {
+      let retryTimer = null;
+      const unsubscribe = onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
+        // Bản từ bộ nhớ tạm của Firestore (chưa xác nhận với máy chủ): không dùng để thay danh sách đã lưu
+        if (snapshot.metadata.fromCache) return;
         const movies = snapshot.docs.map(doc => {
           const data = doc.data();
           return {
@@ -126,18 +160,23 @@ function Home() {
         });
         setWatchingHistory(movies);
         setHistoryLoaded(true);
+        setHistoryFresh(true);
+        setHistoryStale(false);
         try { localStorage.setItem(`home_history_${user.uid}`, JSON.stringify(movies)); } catch { /* đầy bộ nhớ */ }
       }, (err) => {
         console.warn("Không tải được lịch sử xem:", err);
         setHistoryLoaded(true);
+        setHistoryStale(true);
+        // Lỗi (mất mạng, phiên đăng nhập chưa sẵn sàng...) -> 5 giây sau thử lại
+        retryTimer = setTimeout(() => setHistoryRetry((n) => n + 1), 5000);
       });
 
-      return () => unsubscribe();
+      return () => { unsubscribe(); clearTimeout(retryTimer); };
     } else {
       setWatchingHistory([]);
       setHistoryLoaded(true);
     }
-  }, [user, isApproved]);
+  }, [user, isApproved, historyRetry]);
 
   useEffect(() => {
     let isMounted = true;
@@ -213,7 +252,17 @@ function Home() {
       <div className="mt-6 space-y-10 md:mt-8 md:space-y-12">
         {/* Xem tiếp: việc chính số 1, đứng ngay dưới banner */}
         {watchingHistory.length > 0 ? (
-          <MovieCarousel title="Xem tiếp" movies={watchingHistory} icon="history" tone={1} />
+          <div>
+            <MovieCarousel title="Xem tiếp" movies={watchingHistory} icon="history" tone={1} />
+            {historyStale && !historyFresh && (
+              <p className="mt-2 px-4 text-xs text-zinc-400 md:px-12">
+                Chưa kết nối được máy chủ, đang hiện danh sách lưu lần trước.{" "}
+                <button type="button" onClick={() => setHistoryRetry((n) => n + 1)} className="font-semibold text-white underline underline-offset-2">
+                  Thử lại
+                </button>
+              </p>
+            )}
+          </div>
         ) : (user && isApproved && !historyLoaded && <PosterRowSkeleton />)}
 
         {/* Top 15 thịnh hành (danh sách admin/cron chọn, 5 phim đầu cũng đang chạy ở banner) */}

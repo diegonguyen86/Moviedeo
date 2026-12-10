@@ -3,6 +3,13 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
 
+// Trang phát được mở do trình duyệt KHÔI PHỤC tab / tải lại (không phải bấm trong web)?
+// -> trình phát không tin dữ liệu cũ dính theo tab (tập của nhiều ngày trước), lấy chỗ xem mới nhất từ tài khoản.
+try {
+  const navType = performance.getEntriesByType?.('navigation')?.[0]?.type
+  window.__phqRestoredPlay = (navType === 'reload' || navType === 'back_forward') && window.location.pathname.startsWith('/play')
+} catch { /* trình duyệt cũ: bỏ qua */ }
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <App />
